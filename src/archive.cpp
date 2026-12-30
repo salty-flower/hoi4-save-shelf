@@ -31,12 +31,6 @@ struct Temp {
         path.clear();
     }
 };
-std::string guid() {
-    GUID g;
-    wchar_t buf[40]{};
-    check(CoCreateGuid(&g) == S_OK && StringFromGUID2(g, buf, 40) == 39, "cannot create archive ID");
-    return std::string(buf + 1, buf + 37);
-}
 struct Source {
     Handle file;
     Header h;
@@ -119,7 +113,7 @@ void restore(const Entry &a, const fs::path &saves, SpaceProbe space = available
     if (fs::exists(dest))
         return;
     check(space(saves) >= a->h.size + 64 * chunk, "not enough space to restore");
-    Temp tmp{saves / (guid() + ".partial")};
+    Temp tmp{a->path.parent_path() / (guid() + ".partial")};
     std::ofstream out(tmp.path, std::ios::binary);
     u32 sum = 0;
     for (size_t i = 0; i < a->parts.size(); ++i) {
@@ -148,10 +142,12 @@ void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t reta
         size_t count = 0;
     };
     std::map<std::string, Group> groups;
-    std::map<std::string, Entry> names;
+    std::map<std::string, Entry, NameLess> names;
     for (auto &[id, a] : c) {
-        if (!a->hidden)
-            names.emplace(a->h.name, a);
+        if (!a->hidden && !names.emplace(a->h.name, a).second) {
+            log(dir, "Conflicting archive names, kept originals");
+            return;
+        }
         if (*a->h.game) {
             auto &g = groups[a->h.game];
             g.count = std::max<size_t>(g.count, a->h.ordinal + 1);
@@ -161,11 +157,22 @@ void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t reta
         }
     }
     for (auto &[stamp, p] : files) {
+        // A restarting game holds this lock while waiting for worker.lock.
+        try {
+            FileLock probe(dir / L"game.lock");
+        } catch (const std::exception &) {
+            log(dir, "Game starting or lock unavailable, stopped compression");
+            return;
+        }
         try {
             Source source(p);
+            if (fs::last_write_time(p) != stamp) {
+                log(dir, "Changed since scan, kept " + utf8(p.filename()));
+                continue;
+            }
             if (auto it = names.find(source.h.name); it != names.end()) {
                 // An interrupted commit can leave both copies. Never discard a replacement.
-                if (same(source, it->second))
+                if (std::string_view(source.h.name) == it->second->h.name && same(source, it->second))
                     source.retire();
                 else
                     log(dir, "Name in use, kept original: " + utf8(p.filename()));
@@ -259,17 +266,45 @@ void replaced(const fs::path &saves, Catalog &entries) {
         }
     }
 }
+void cleanup(const fs::path &dir) {
+    for (auto &file : fs::directory_iterator(dir)) {
+        auto name = utf8(file.path().filename());
+        if (name.size() <= 36 || !valid_id(name.substr(0, 36)) ||
+            !fs::is_regular_file(file.symlink_status()))
+            continue;
+        auto suffix = name.substr(36);
+        bool ours = suffix == ".full.tmp" || suffix == ".delta.tmp" || suffix == ".partial";
+        for (std::string prefix : {".deleted.", ".replacing."}) {
+            if (!suffix.starts_with(prefix) || !suffix.ends_with(".tmp"))
+                continue;
+            if (suffix.size() <= prefix.size() + 4)
+                continue;
+            auto token = suffix.substr(prefix.size(), suffix.size() - prefix.size() - 4);
+            ours = valid_id(token) || (!token.empty() && token.size() <= 10 &&
+                                       token.find_first_not_of("0123456789") == token.npos);
+        }
+        if (ours && !DeleteFileW(file.path().c_str()))
+            log(dir, "Cannot clear temporary file " + name);
+    }
+}
 void recover(const Catalog &entries, const fs::path &saves, const std::string &name, bool incomplete) {
     auto dir = saves / L"Save Shelf";
     bool found = false;
+    std::map<std::string, size_t, NameLess> counts;
+    for (auto &[_, a] : entries)
+        if (!a->hidden)
+            ++counts[a->h.name];
     for (auto &[_, a] : entries) {
-        if (a->hidden || (name != "*" && name != a->h.name))
+        if (a->hidden || (name != "*" && !same_name(name, a->h.name)))
             continue;
         found = true;
         try {
+            check(counts.at(a->h.name) == 1, "ambiguous archive name");
             auto dest = saves / fs::path(reinterpret_cast<const char8_t *>(a->h.name));
             if (fs::exists(dest)) {
-                log(dir, "Skipped existing " + std::string(a->h.name));
+                Source existing(dest);
+                check(same(existing, a), "different file already exists");
+                log(dir, "Verified existing " + std::string(a->h.name));
                 continue;
             }
             restore(a, saves);
@@ -281,13 +316,13 @@ void recover(const Catalog &entries, const fs::path &saves, const std::string &n
     }
     check(found, "restore request did not match a save");
     check(!incomplete, "Restore incomplete. Check shelf.log.");
-    log(dir, "Restore finished. Review skipped names and remove any restore request.");
+    log(dir, "Restore finished. Verify saves and remove any restore request.");
 }
 void offline(const fs::path &saves, const std::string &name) {
     check(saves.is_absolute() && (name == "*" || safe_name(name)), "invalid recovery arguments");
     auto dir = saves / L"Save Shelf";
-    Handle lock(CreateFileW((dir / L"worker.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL, nullptr));
+    FileLock lock(dir / L"worker.lock");
+    cleanup(dir);
     bool incomplete = false;
     auto entries = catalog(dir, &incomplete);
     recover(entries, saves, name, incomplete);
@@ -297,9 +332,9 @@ void run(const fs::path &root, const fs::path &plugins) {
     if (!fs::is_directory(saves))
         return;
     fs::create_directories(dir);
-    Handle lock(CreateFileW((dir / L"worker.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL, nullptr));
-    auto request = plugins / request_name;
+    FileLock lock(dir / L"worker.lock");
+    cleanup(dir);
+    const auto request = plugins / request_name;
     bool incomplete = false;
     auto entries = catalog(dir, &incomplete);
     if (!incomplete) {

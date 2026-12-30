@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include <windows.h>
+#include <objbase.h>
 #include <zstd.h>
 
 namespace shelf {
@@ -40,6 +41,53 @@ inline std::string utf8(const fs::path &name) {
     auto s = name.u8string();
     return {s.begin(), s.end()};
 }
+inline std::string guid() {
+    GUID g;
+    wchar_t buf[40]{};
+    check(CoCreateGuid(&g) == S_OK && StringFromGUID2(g, buf, 40) == 39, "cannot create ID");
+    return std::string(buf + 1, buf + 37);
+}
+struct NameLess {
+    bool operator()(std::string_view a, std::string_view b) const {
+        auto wide = [](std::string_view s) {
+            return fs::path(std::u8string(s.begin(), s.end())).wstring();
+        };
+        auto x = wide(a), y = wide(b);
+        auto result = CompareStringOrdinal(x.c_str(), -1, y.c_str(), -1, TRUE);
+        check(result != 0, "filename comparison failed");
+        return result == CSTR_LESS_THAN;
+    }
+};
+inline bool same_name(std::string_view a, std::string_view b) {
+    return !NameLess{}(a, b) && !NameLess{}(b, a);
+}
+// Deny sharing inside a wineserver and use byte-range locking across prefixes.
+// Keep the acquired handle alive until the session or operation ends.
+struct FileLock {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    explicit FileLock(const fs::path &path, unsigned retries = 0) {
+        for (;;) {
+            file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                               FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            DWORD error = GetLastError();
+            if (file != INVALID_HANDLE_VALUE) {
+                OVERLAPPED ov{};
+                if (LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                               0, 1, 0, &ov))
+                    return;
+                error = GetLastError();
+                CloseHandle(file);
+                file = INVALID_HANDLE_VALUE;
+            }
+            check((error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) && retries,
+                  "session lock unavailable");
+            --retries;
+            Sleep(100);
+        }
+    }
+    FileLock(const FileLock &) = delete;
+    ~FileLock() { CloseHandle(file); }
+};
 inline bool safe_name(const std::string &s) {
     return s.size() > 5 && s.size() < 1024 && s.ends_with(".hoi4") &&
            s.find_first_of("/\\:<>|*?\"") == s.npos &&
@@ -170,7 +218,7 @@ struct Archive {
     }
     void publish(const fs::path &dest, const void *bytes, DWORD size) const {
         auto tmp = dest;
-        tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+        tmp += "." + guid() + ".tmp";
         auto file = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, nullptr);
         check(file != INVALID_HANDLE_VALUE, "cannot create save marker");
@@ -183,7 +231,7 @@ struct Archive {
             throw std::runtime_error("cannot commit save marker");
         }
     }
-    void stage(const fs::path &temp) const {
+    Signature temporary_id(const fs::path &temp) const {
         auto f = CreateFileW(temp.c_str(), FILE_READ_ATTRIBUTES,
                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                              OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -196,6 +244,10 @@ struct Archive {
             throw;
         }
         CloseHandle(f);
+        return info;
+    }
+    void stage(const fs::path &temp) const {
+        auto info = temporary_id(temp);
         publish(pending(), info.data(), sizeof info);
     }
     // Keep the .h4s path intact: a delta can still open it for dictionary blocks.

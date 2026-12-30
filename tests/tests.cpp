@@ -18,6 +18,12 @@ void tests(const fs::path &root) {
     auto saves = root / "save games", dir = shelf_dir(root);
     fs::create_directories(saves);
     fs::create_directory(dir);
+    auto debris = dir / (guid() + ".full.tmp");
+    auto unrelated = dir / "notes.full.tmp";
+    put(debris, {});
+    put(unrelated, {});
+    run(root, root);
+    check(!fs::exists(debris) && fs::exists(unrelated), "unsafe temporary cleanup");
     auto game = guid();
     auto seed = "HOI4txt\r\ngame_unique_id=\"" + game + "\"\r\n";
     Bytes sample(chunk + 311);
@@ -40,9 +46,15 @@ void tests(const fs::path &root) {
     Catalog empty;
     compact(saves, dir, empty, 30, no_space);
     check(catalog(dir).empty() && fs::exists(saves / "Local 0.hoi4"), "low space removed original");
+    {
+        FileLock waiting(dir / "game.lock");
+        compact(saves, dir, empty, 30);
+        check(empty.empty() && fs::exists(saves / "Local 0.hoi4"), "restart did not stop compression");
+    }
     std::ofstream(root / "hoi4_shelf.ini") << "[shelf]\narchive=1\n";
     run(root, root);
     auto c = catalog(dir);
+    check(same_name("Foo.hoi4", "foo.hoi4"), "case folding");
     check(c.size() == 12, "retention");
     for (int i = 0; i < 42; ++i)
         check(fs::exists(saves / ("Local " + std::to_string(i) + ".hoi4")) == (i >= 12),
@@ -88,6 +100,28 @@ void tests(const fs::path &root) {
         check(!stream.seek(&stream, view->size + 1), "bad seek");
         restore(a, saves);
         check(all(saves / a->h.name) == sample, "restore");
+    }
+    {
+        auto path = saves / first->h.name;
+        auto original = all(path);
+        put(path, Bytes(32, 'x'));
+        bool conflict = false;
+        try { offline(saves, "*"); } catch (const std::exception &) { conflict = true; }
+        check(conflict && all(path) == Bytes(32, 'x'), "collision silently succeeded");
+        fs::remove(path);
+        offline(saves, first->h.name);
+        check(all(path) == original, "conflict recovery");
+        auto duplicate = dir / (guid() + ".h4s");
+        auto duplicateHeader = first->h;
+        duplicateHeader.name[0] = 'l';
+        duplicateHeader.metadata = seal(duplicateHeader, first->parts);
+        auto legacy = all(first->path);
+        memcpy(legacy.data(), &duplicateHeader, sizeof duplicateHeader);
+        put(duplicate, legacy);
+        conflict = false;
+        try { offline(saves, "*"); } catch (const std::exception &) { conflict = true; }
+        check(conflict, "ambiguous recovery");
+        fs::remove(duplicate);
     }
     check(deltas > 0, "no delta produced");
     fs::remove(saves / first->h.name);
@@ -197,16 +231,28 @@ void tests(const fs::path &root) {
 int main(int argc, char **argv) {
     auto root = fs::temp_directory_path() / guid();
     try {
-        if (argc == 2 && std::string_view(argv[1]) == "--fixture") {
+        if (argc == 2 && std::string_view(argv[1]) == "--hold") {
+            FileLock lock(shelf_dir(fs::current_path()) / L"worker.lock");
+            std::cout << "locked" << std::endl;
+            Sleep(12000);
+            return 0;
+        }
+        if (argc == 2 && (std::string_view(argv[1]) == "--fixture" ||
+                          std::string_view(argv[1]) == "--host-fixture")) {
+            bool host = std::string_view(argv[1]) == "--host-fixture";
             auto dir = shelf_dir(fs::current_path());
             check(fs::create_directories(dir), "fixture directory already exists");
             Bytes sample(chunk, 0);
             std::string seed = "HOI4txt";
             std::copy(seed.begin(), seed.end(), sample.begin());
             put(dir.parent_path() / "Test save.hoi4", sample);
+            if (host)
+                put(dir.parent_path() / "Second.hoi4", sample);
             Catalog entries;
             compact(dir.parent_path(), dir, entries, 0);
-            check(entries.size() == 1, "fixture creation failed");
+            check(entries.size() == (host ? 2u : 1u), "fixture creation failed");
+            if (host)
+                std::ofstream(dir / "fixture.ready") << "ok";
             return 0;
         }
         tests(root);
