@@ -372,6 +372,58 @@ void enable_delete(HMODULE game, bool history, bool stream_capture) {
     CloseHandle(child.hProcess);
     return ERROR_SUCCESS;
 }
+// Alive until the process exits, because the game keeps calling the hooks.
+GameHost game_host;
+AutoSaves *auto_saves = nullptr;
+char post_order(void *campaign, void *command, char ai) noexcept {
+    return auto_saves->post(campaign, command, ai);
+}
+void run_frame(char *idler) noexcept { auto_saves->frame(idler); }
+char relate(char *status, char attack) noexcept { return auto_saves->relation(status, attack); }
+void enable_saves(HMODULE game, const Settings &config) {
+#ifdef SHELF_MOCK_HOST
+    auto &at = *reinterpret_cast<const GameAddresses *>(GetProcAddress(game, "shelf_mock_addresses"));
+#else
+    auto &at = game_build(game).addresses;
+#endif
+    auto base = reinterpret_cast<char *>(game);
+    auto &host = game_host;
+    host.describe = reinterpret_cast<GameHost::Describe>(base + at.describe);
+    host.forget = reinterpret_cast<GameHost::Forget>(base + at.forget);
+    host.write = reinterpret_cast<GameHost::Write>(base + at.write);
+    host.idler = reinterpret_cast<char *const *>(base + at.idler);
+    host.state = reinterpret_cast<char *const *>(base + at.state);
+    host.diplomacy = base + at.diplomacy;
+    host.declare = base + at.declare;
+    host.justify = base + at.justify;
+    host.join = base + at.join;
+    host.assign = base + at.assign;
+    host.army = base + at.army;
+    host.front = base + at.front;
+    host.theater = base + at.theater;
+    host.disband = base + at.disband;
+    host.tick = base + at.tick;
+    host.ping = base + at.ping;
+    host.local = base + at.local;
+    auto_saves = new AutoSaves(host, config, session.dir);
+    auto prepare = [&](u32 offset, auto hook, auto original) {
+        check(MH_CreateHook(base + offset, reinterpret_cast<void *>(hook),
+                            reinterpret_cast<void **>(original)) == MH_OK &&
+                  MH_QueueEnableHook(base + offset) == MH_OK,
+              "cannot follow the game");
+    };
+    // Enable them together. A held order depends on the frame hook.
+    prepare(at.frame, run_frame, &host.frame);
+    if (config.save_triggers.any()) {
+        prepare(at.relation, relate, &host.relation);
+        prepare(at.post, post_order, &host.post);
+    }
+    check(MH_ApplyQueued() == MH_OK, "cannot follow the game");
+    if (config.checkpoints)
+        log(session.dir, "Checkpoints ready, every " + std::to_string(config.checkpoint_days) + " days");
+    if (config.save_triggers.any())
+        log(session.dir, "Event saves ready");
+}
 DWORD WINAPI start(void *module) {
     try {
         const auto plugins = module_dir(static_cast<HMODULE>(module));
@@ -422,6 +474,10 @@ DWORD WINAPI start(void *module) {
             return true;
         });
         auto config = settings(plugins);
+        if (config.checkpoints && !config.history)
+            log(dir, "Checkpoints need history = true");
+        if (config.save_triggers.any() && !config.history)
+            log(dir, "save_triggers need history = true");
         bool tracking = config.history && !incomplete && !fs::exists(plugins / request_name);
         if (entries.empty() && !fs::exists(plugins / request_name) && !config.archive && !tracking) {
             log(dir, "Ready. Automatic archiving disabled.");
@@ -454,8 +510,12 @@ DWORD WINAPI start(void *module) {
                 }
                 auto title = display_name(a);
                 if (point(zip.c_str())) {
-                    if (session.shown[id] == title || !session.unmount || !session.unmount(zip.c_str()))
+                    if (session.shown[id] == title || !session.unmount)
                         continue;
+                    if (!session.unmount(zip.c_str())) {
+                        complete = false; // The game is reading it. Show the new label later.
+                        continue;
+                    }
                 }
                 try {
                     auto io = std::make_unique<Stream>(std::make_shared<View>(a, title));
@@ -504,6 +564,8 @@ DWORD WINAPI start(void *module) {
         std::unique_ptr<History> history;
         if (tracking && GetProcessTimes(GetCurrentProcess(), &started, &exit, &kernel, &user))
             history = std::make_unique<History>(dir, config, catalog(dir));
+        LaunchGate gate;
+        unsigned launches = 0;
         for (unsigned elapsed = 1; history || (elapsed <= 120 && (visible || !launch.done()));
              ++elapsed) {
             Sleep(1000);
@@ -514,6 +576,15 @@ DWORD WINAPI start(void *module) {
                     log(dir, "Deletion ready");
                 } catch (const std::exception &e) {
                     log(dir, e.what());
+                }
+                try {
+                    // The write hook keeps the version a new save replaces.
+                    if (history && (config.checkpoints || config.save_triggers.any()) && session.open_write) {
+                        enable_saves(m, config);
+                        history->triggers = auto_saves;
+                    }
+                } catch (const std::exception &e) {
+                    log(dir, std::string("Checkpoints and event saves unavailable: ") + e.what());
                 }
             }
             bool changed = false;
@@ -544,6 +615,14 @@ DWORD WINAPI start(void *module) {
                         history->previous.reset();
                         history->last_front = {};
                         history->events.reset_timeline = false;
+                    }
+                    if (history->triggers) {
+                        gate.read(root / "logs" / "game.log", ticks(started));
+                        // One read can cover leaving a campaign and starting another.
+                        if (launches != gate.launches())
+                            history->triggers->set_active(false);
+                        launches = gate.launches();
+                        history->triggers->set_active(gate.single_player());
                     }
                     history->scan(ticks(started), publish, false, &session.stream);
                     if (changed) {

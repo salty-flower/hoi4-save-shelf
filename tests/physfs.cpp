@@ -1,4 +1,5 @@
 // Only the test DLL accepts the current directory as its profile.
+#include "game.hpp"
 #include "shelf.hpp"
 #include <atomic>
 #include <iostream>
@@ -9,6 +10,76 @@ using namespace shelf;
 static std::set<std::string> mounted;
 static std::atomic<int> attempts{}, successes{};
 static volatile LONG calls = 0;
+extern "C" {
+GameAddresses shelf_mock_addresses;
+}
+// Enough of the game for one declaration of war.
+alignas(8) static char mock_idler[0x700], mock_state[0x600];
+static char *mock_idler_at = mock_idler, *mock_state_at = mock_state;
+static char mock_diplomacy, mock_declare, mock_local, mock_app;
+static char *mock_server = &mock_local;
+alignas(8) static char mock_session[0x80];
+static std::string mock_save;
+static volatile LONG orders = 0, frames = 0, forgotten = 0;
+using i64 = long long;
+extern "C" void *open_write(const char *);
+extern "C" long long write_bytes(void *, const void *, unsigned long long);
+extern "C" int close_file(void *);
+extern "C" __attribute__((noinline)) char post_order(void *, void *, char) {
+    InterlockedIncrement(&orders);
+    return 1;
+}
+extern "C" __attribute__((noinline)) void run_frame(char *) { InterlockedIncrement(&frames); }
+// As the game does: a string with an inline buffer, then a temporary file and a rename.
+extern "C" __attribute__((noinline)) void *describe_save(void *info) {
+    const u64 capacity = 15;
+    memcpy(static_cast<char *>(info) + 0x38, &capacity, sizeof capacity);
+    return info;
+}
+extern "C" __attribute__((noinline)) void forget_save(void *) { InterlockedIncrement(&forgotten); }
+extern "C" __attribute__((noinline)) char write_save(void *app, void *info, u64) {
+    if (app != &mock_app)
+        return 0;
+    auto name = "save games/" + std::string(static_cast<char *>(info) + 0x20);
+    auto temp = name.substr(0, name.size() - 5) + "_temp.hoi4";
+    // Volatile pointers keep the compiler from bypassing the hooks.
+    void *(*volatile open)(const char *) = open_write;
+    auto file = open(temp.c_str());
+    if (!file || write_bytes(file, mock_save.data(), mock_save.size()) != i64(mock_save.size()) ||
+        !close_file(file))
+        return 0;
+    return MoveFileExA(temp.c_str(), name.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+extern "C" __attribute__((noinline)) char start_war(char *status, char) {
+    *reinterpret_cast<void *volatile *>(status + 0x2e8) = status;
+    return 1;
+}
+static void describe_mock() {
+    auto rva = [](auto *p) {
+        return u32(reinterpret_cast<char *>(p) - reinterpret_cast<char *>(GetModuleHandleW(nullptr)));
+    };
+    auto &at = shelf_mock_addresses;
+    at.post = rva(post_order);
+    at.frame = rva(run_frame);
+    at.relation = rva(start_war);
+    at.describe = rva(describe_save);
+    at.forget = rva(forget_save);
+    at.write = rva(write_save);
+    at.idler = rva(&mock_idler_at);
+    at.state = rva(&mock_state_at);
+    at.diplomacy = rva(&mock_diplomacy);
+    at.declare = rva(&mock_declare);
+    at.local = rva(&mock_local);
+    // The interface finds its session and the application through its virtual table.
+    static void *(*methods[0x380 / 8])(void *);
+    methods[0x88 / 8] = [](void *) { return static_cast<void *>(mock_session); };
+    methods[0x378 / 8] = [](void *) { return static_cast<void *>(&mock_app); };
+    auto table = &methods;
+    memcpy(mock_idler, &table, sizeof table);
+    auto server = &mock_server;
+    memcpy(mock_session + 0x40, &server, sizeof server);
+    mock_session[0x3c] = 1;
+}
 extern "C" int initialized() { return 1; }
 extern "C" const char *write_dir() { return "."; }
 extern "C" const char *point(const char *name) {
@@ -65,6 +136,84 @@ static bool has_archive(const fs::path &dir, const std::string &content) {
     }
     return false;
 }
+// The plugin polls once a second.
+template <class Condition> static void eventually(Condition done, const char *what) {
+    for (int i = 0; i < 300; ++i) {
+        if (done())
+            return;
+        Sleep(50);
+    }
+    throw std::runtime_error(what);
+}
+static void autosave_tests(const fs::path &dir) {
+    check(logged(dir, "Checkpoints ready, every 2 days") && logged(dir, "Event saves ready"),
+          "game hooks missing");
+    auto fill = [](char mark) {
+        mock_save = "HOI4txt\r\ngame_unique_id=\"" + guid() + "\"\r\nbranch=" + std::string(64, mark) +
+                    "\r\nchecksum=\"" + std::string(32, '9') + "\"";
+        return mock_save;
+    };
+    alignas(8) char command[0x60]{}, action[0x40]{};
+    auto put = [](char *at, char *value) { memcpy(at, &value, sizeof value); };
+    put(command, &mock_diplomacy);
+    put(command + 0x28, action);
+    put(action, &mock_declare);
+    // Volatile pointers keep the compiler from bypassing the hooks.
+    char (*volatile post)(void *, void *, char) = post_order;
+    void (*volatile frame)(char *) = run_frame;
+    auto hour = [&](int value) {
+        memcpy(mock_state + 0x468, &value, sizeof value);
+        frame(mock_idler);
+    };
+    auto launch = [](const char *mode) {
+        std::ofstream("logs/game.log", std::ios::app) << "\t\t[[ Launching " << mode << "-game ]]\n";
+    };
+    const fs::path slot = "save games/shelf_auto.hoi4";
+    fs::create_directory("logs");
+    hour(0);
+    hour(4800);
+    check(!fs::exists(slot), "saved outside a campaign");
+    launch("SINGLEPLAYER");
+    eventually([&] { return logged(dir, "Campaign saves on"); }, "campaign saves stayed off");
+
+    // Two checkpoints within one poll. The second replaces the first in the slot.
+    hour(9600);
+    check(!fs::exists(slot), "saved right after a launch");
+    auto first = fill('1');
+    hour(9648);
+    check(fs::exists(slot) && forgotten == 1, "no checkpoint");
+    Sleep(20); // Distinct file times.
+    auto second = fill('2');
+    hour(9696);
+    eventually([&] { return has_archive(dir, first) && has_archive(dir, second); },
+               "history lost a checkpoint");
+
+    auto third = fill('3');
+    post(mock_session, command, 0);
+    check(orders == 0, "order not held");
+    frame(mock_idler);
+    check(orders == 1 && frames >= 6, "order not released");
+    eventually(
+        [&] {
+            for (auto &[_, a] : catalog(dir))
+                if (std::string_view(a->h.name).starts_with("SS-shelf_auto-") && a->tags.before == war)
+                    return has_archive(dir, third);
+            return false;
+        },
+        "event save has no label");
+    size_t labelled = 0;
+    for (auto &[_, a] : catalog(dir))
+        labelled += std::string_view(a->h.name).starts_with("SS-shelf_auto-") && a->tags.before == war;
+    check(labelled == 1, "label on a checkpoint");
+
+    launch("MULTIPLAYER");
+    eventually([&] { return logged(dir, "Campaign saves off"); }, "saves survived a multiplayer launch");
+    fill('4');
+    hour(20000);
+    post(mock_session, command, 0);
+    check(orders == 2 && forgotten == 3, "touched a multiplayer session");
+    std::cout << "PASS checkpoints on schedule, held declaration, labels and multiplayer guard\n";
+}
 int main(int argc, char **argv) try {
     auto dir = shelf_dir(".");
     if (argc == 2 && std::string_view(argv[1]) == "--empty-retry") {
@@ -89,7 +238,10 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("missing empty profile retry");
     }
     check(fs::exists(dir / "fixture.ready"), "missing synthetic profile");
-    std::ofstream("hoi4_shelf.toml") << "[shelf]\nhistory = true\nstream_capture = true\n";
+    std::ofstream("hoi4_shelf.toml") << "[shelf]\nhistory = true\nstream_capture = true\n"
+                                           "checkpoints = true\ncheckpoint_days = 2\n"
+                                           "save_triggers = [\"declare\"]\n";
+    describe_mock();
     auto slot = fs::path("save games/manual.hoi4");
     auto sample =
         "HOI4txt\r\ngame_unique_id=\"" + guid() + "\"\r\nchecksum=\"" + std::string(32, 'a') + "\"";
@@ -285,6 +437,7 @@ int main(int argc, char **argv) try {
             check(patched_in && !has_archive(dir, inplace_head + inplace_tail) &&
                       !logged(dir, "Stream hit Inplace.hoi4"),
                   "native in-place edit reused stale stream bytes");
+            autosave_tests(dir);
             std::cout
                 << "PASS startup lock, mount retry, hooked deletion, stale temp, pre-write capture\n";
             return 0;

@@ -1,15 +1,23 @@
 #pragma once
 #include "codec.hpp"
+#include "autosaves.hpp"
 #include "capture.hpp"
 #include "events.hpp"
 #include "front.hpp"
+#include "source.hpp"
 #include <sstream>
 
 namespace shelf {
-inline bool autosave(std::wstring stem) {
+inline std::wstring lower(std::wstring stem) {
     for (auto &ch : stem)
         if (ch >= L'A' && ch <= L'Z')
             ch += L'a' - L'A';
+    return stem;
+}
+// The one slot the plugin itself asks the game to write.
+inline bool own_slot(const std::wstring &stem) { return lower(stem) == L"shelf_auto"; }
+inline bool autosave(std::wstring stem) {
+    stem = lower(std::move(stem));
     if (stem == L"autosave" || stem == L"oldautosave" || stem == L"olderautosave")
         return true;
     constexpr std::wstring_view prefix = L"autosave_";
@@ -54,7 +62,7 @@ inline std::string version_name(const fs::path &p, u64 size, FILETIME stamp, con
         if (stem.back() >= 0xd800 && stem.back() <= 0xdbff)
             stem.pop_back();
     }
-    auto original = rotating ? std::string("autosave.hoi4") : utf8(p.filename());
+    auto original = rotating ? utf8(stem) + ".hoi4" : utf8(p.filename());
     char id[64];
     SYSTEMTIME time{};
     check(FileTimeToSystemTime(&stamp, &time), "invalid save timestamp");
@@ -201,11 +209,13 @@ struct History {
     Settings config;
     SnapshotPolicy policy;
     EventLog events;
+    AutoSaves *triggers = nullptr;
     Entry previous;
     FrontState last_front;
     std::map<std::string, Entry> recorded;
-    std::map<fs::path, fs::file_time_type> seen;
-    std::map<fs::path, std::pair<fs::file_time_type, unsigned>> failures;
+    // Exact file times. MinGW's last_write_time has whole seconds only.
+    std::map<fs::path, u64> seen;
+    std::map<fs::path, std::pair<u64, unsigned>> failures;
     std::map<std::string, u64> captured;
 
     History(const fs::path &folder, Settings options, const Catalog &entries)
@@ -229,6 +239,14 @@ struct History {
         auto saved = publish_version(input, dir, policy);
         recorded.emplace(key, saved);
         log(dir, "History " + key);
+        if (triggers && key.starts_with("SS-shelf_auto-")) {
+            try {
+                if (auto why = triggers->take(ticks(input.h.time)); why.before || why.after)
+                    saved->mark(why);
+            } catch (const std::exception &e) {
+                log(dir, std::string("Label failed: ") + e.what());
+            }
+        }
         if (prior && previous)
             return saved;
         auto current = config.mark_fronts ? front_state(input.raw) : FrontState{};
@@ -258,13 +276,16 @@ struct History {
     template <class Notify>
     void scan(u64 since, Notify notify, bool final_scan = false, SaveCapture *stream = nullptr) {
         auto saves = dir.parent_path();
-        std::vector<std::pair<fs::file_time_type, fs::path>> changed;
+        std::vector<std::pair<u64, fs::path>> changed;
         for (auto &entry : fs::directory_iterator(saves)) {
             auto p = entry.path();
             if (p.extension() != ".hoi4" || p.stem().wstring().ends_with(L"_temp") ||
                 !fs::is_regular_file(entry.symlink_status()))
                 continue;
-            auto stamp = entry.last_write_time();
+            WIN32_FILE_ATTRIBUTE_DATA data{};
+            if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &data))
+                continue;
+            auto stamp = ticks(data.ftLastWriteTime);
             if (auto it = seen.find(p); it != seen.end() && it->second == stamp)
                 continue;
             changed.emplace_back(stamp, p);

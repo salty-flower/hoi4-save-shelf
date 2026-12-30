@@ -55,6 +55,10 @@ Keep all options under `[shelf]`.
 | `keep_manual` | `30` | Positive integer. Keep this many of the newest manual saves by modification time across all campaigns, in addition to every recognized autosave. |
 | `history` | `false` | Also retain compressed versions of local automatic and manual saves during play. Independent of `archive`. Requires a game restart. |
 | `stream_capture` | `false` | Experimental. Capture bytes the game writes to a temporary save from several threads, up to 256 MiB per save, and use them for history. Requires `history = true` and a game restart. |
+| `checkpoints` | `false` | Save the campaign on a schedule, independently of the game's autosave. Requires `history = true`, HOI4 1.20.2.1 and a game restart. |
+| `checkpoint_days` | `30` | Positive integer. In-game days between checkpoints. |
+| `save_triggers` | `[]` | List of events that make the game save, any of `"declare"`, `"attacked"`, `"war_started"`, `"justify"`, `"reorganize"` and `"theater"`. See [event saves](#event-saves). An empty list turns them off. Requires `history = true`, HOI4 1.20.2.1 and a game restart. |
+| `reorganize_divisions` | `10` | Positive integer. Divisions in one order that count as `"reorganize"`. |
 | `mark_war` | `true` | Label the saves around a declaration of war involving the player. Requires history and Event Markers. |
 | `mark_peace` | `true` | Label the start and end of a peace conference involving the player. Requires history and Event Markers. |
 | `mark_justification` | `true` | Label the first observed daily pulse of a player war goal justification. Requires history and Event Markers. |
@@ -99,6 +103,52 @@ Check for a corresponding `History` line to confirm a new version.
 Overlapping writes, seeks and uncertain file identity fall back to reading the completed file.
 The accelerator's async save spool can defer file creation and prevent capture.
 Keep your usual accelerator settings and leave capture off unless testing it.
+
+### Independent checkpoints
+
+Set `history = true` and `checkpoints = true`, then restart. No mod is needed.
+Every `checkpoint_days` in-game days the plugin asks the game to save the campaign, even with the game's own autosave set to never.
+Start or load a single-player campaign and look for `Campaign saves on` in the shelf log, then `Checkpoint saved`.
+
+* The count starts when you start or load a campaign. Loading an earlier save starts it again.
+* If a save fails, the log says so and the plugin tries again one in-game day later.
+* A checkpoint pauses the game like a normal autosave and does not help when the disk is full.
+
+### Event saves
+
+List the events you want, then restart. No mod is needed.
+
+```toml
+history = true
+save_triggers = ["declare", "attacked", "war_started", "justify", "reorganize", "theater"]
+```
+
+| Event | Name | When the game saves | Label in the load menu |
+| --- | --- | --- | --- |
+| You declare war or join an ally's war | `"declare"` | Before the order takes effect | `Before-War` |
+| Another country declares war on you | `"attacked"` | Before the order takes effect | `Before-War` |
+| A focus, an event or an ally brings you into a war | `"war_started"` | Right after the war starts | `After-War` |
+| You start justifying a war goal | `"justify"` | Before the order takes effect | `Before-Goal` |
+| You move, assign or draw a front with at least `reorganize_divisions` divisions | `"reorganize"` | Before the order takes effect | `Before-Front` |
+| You move an army to another theater or disband a theater | `"theater"` | Before the order takes effect | `Before-Front` |
+
+The plugin holds the order until the game has written the save, then passes it on.
+If the save fails, the order goes through anyway and the log says so.
+
+* Reorganizing in several steps within 60 seconds saves once, before the first step.
+  A war from a focus, an event or an ally within 60 seconds of another war is not saved again.
+
+### Where these saves go
+
+Checkpoints and event saves share the file `shelf_auto.hoi4`. The game's own autosaves are never touched.
+Each new save replaces that file, and history keeps every version as `SS-shelf_auto-...`.
+Do not use the name `shelf_auto` for a manual save.
+
+* The file is always local, even with autosaves stored in the cloud.
+* It does not count toward `keep_manual` and is never compressed in place.
+* Ironman and multiplayer campaigns are left alone. Neither has been tested in game.
+* Works only with the exact Windows build of HOI4 1.20.2.1.
+  After a game update the log reports `unsupported game build` and both features stay off. Everything else keeps working.
 
 ### Event labels
 

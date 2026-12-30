@@ -2,7 +2,9 @@
 #include "archive.cpp"
 #include "plugin.cpp"
 #include "front.hpp"
+#include <functional>
 #include <iostream>
+#include <thread>
 
 namespace {
 Bytes all(const fs::path &p) {
@@ -94,10 +96,19 @@ void configuration(const fs::path &root) {
     for (auto bad : {"archive = false", "archive = 1", "archive = true\nkeep_manual = 0",
                      "archive = true\nkeep_manual = -1", "archive = true\nkeep_manual = 1.5",
                      "archive = true\nkeep_manaul = 2", "archive = true\narchive = true",
-                     "archive = true\n[extra]", "archive = true\nkeep_manual = "}) {
+                     "archive = true\n[extra]", "archive = true\nkeep_manual = ",
+                     "archive = true\nsave_triggers = true", "archive = true\nsave_triggers = \"declare\"",
+                     "archive = true\nsave_triggers = [\"war\"]", "archive = true\nsave_triggers = [\"\"]",
+                     "archive = true\nsave_triggers = [\"declare\", 1]"}) {
         std::ofstream(toml) << "[shelf]\n" << bad << "\n";
         check(!settings(root).archive, "invalid or disabled TOML fell back to INI");
     }
+    check(!settings(root).save_triggers.any(), "triggers on by default");
+    std::ofstream(toml) << "[shelf]\nsave_triggers = [\"theater\", \"declare\"]\n";
+    auto chosen = settings(root).save_triggers;
+    check(chosen.has(chosen.declare) && chosen.has(chosen.theater) && !chosen.has(chosen.attacked) &&
+              !chosen.has(chosen.reorganize),
+          "trigger list");
     std::ofstream(toml) << "[shelf]\narchive = true\nkeep_manual = 1 # manual only\n";
     auto sample = Bytes(16384, 'x');
     std::string magic = "HOI4txt";
@@ -194,8 +205,12 @@ void adaptive_policy(const fs::path &root) {
     std::cout << "PASS adaptive threshold, format isolation, incremental groups, deletion and legacy reads\n";
 }
 #include "history.hpp"
+#include "game.hpp"
+#include "autosaves.hpp"
 void tests(const fs::path &root) {
     history_tests(root / "history");
+    game_tests(root / "game");
+    autosave_tests(root / "autosaves");
     front_tests();
     adaptive_policy(root / "adaptive");
     configuration(root / "config");

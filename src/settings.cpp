@@ -11,6 +11,25 @@ void assign(size_t &dest, const toml::node &value) {
     check(value.is_integer() && value.as_integer()->get() >= 1, "expected a positive integer");
     dest = static_cast<size_t>(value.as_integer()->get());
 }
+template <class Names> void assign(Choices<Names> &dest, const toml::node &value) {
+    const auto expected = "expected a list of: " + std::string(Names::names);
+    auto list = value.as_array();
+    check(list, expected.c_str());
+    dest.bits = 0;
+    for (const auto &item : *list) {
+        auto text = item.as_string();
+        bool known = false;
+        int choice = 0;
+        for (std::string_view rest = Names::names; text && !known && !rest.empty(); ++choice) {
+            auto end = rest.find(", ");
+            known = rest.substr(0, end) == text->get();
+            if (known)
+                dest.add(typename Names::Choice(choice));
+            rest = end == rest.npos ? std::string_view{} : rest.substr(end + 2);
+        }
+        check(known, expected.c_str());
+    }
+}
 } // namespace
 
 Settings settings(const fs::path &plugins) {
@@ -30,8 +49,10 @@ Settings settings(const fs::path &plugins) {
         check(section && doc.size() == 1, "expected only [shelf]");
         for (const auto &[key, value] : *section) {
 #define SHELF_OPTION(type, name, initial) if (key == #name) { assign(config.name, value); continue; }
+#define SHELF_CHOICES(type, name, ...) SHELF_OPTION(type, name, )
 #include "settings.def"
 #undef SHELF_OPTION
+#undef SHELF_CHOICES
             throw std::runtime_error("unknown [shelf] option: " + std::string(key.str()));
         }
         return config;

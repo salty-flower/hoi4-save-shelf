@@ -29,6 +29,7 @@ Offline recovery acquires the session lock and never collects, compresses or ove
 History versions use the same archive format with a stable `SS-` recovery name.
 The name includes a shortened slot name, UTC file time and a CRC of the slot, size, footer tail and timestamp.
 Recognized autosave slots share a name so that renaming a file during rotation preserves its identity.
+Checkpoints and event saves use the slot `shelf_auto`, which is an ordinary slot here.
 The optional two-byte `.labels` sidecar stores before and after masks defined in [labels.hpp](../src/labels.hpp).
 Only the mounted title includes those labels.
 

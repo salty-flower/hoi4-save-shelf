@@ -28,11 +28,14 @@ runCommand "hoi4-save-shelf-release-${version}"
     chmod -R u+w payload
     cp -r ${binaries}/tests "$out/"
     cp ${./config/hoi4_shelf.toml} payload/plugins/hoi4_shelf.toml
-    mkdir -p payload/optional-events/mod
-    cp -r ${./events-mod} payload/optional-events/mod/shelf_events
-    cp ${./events-mod/descriptor.mod} payload/optional-events/mod/shelf_events.mod
-    chmod u+w payload/optional-events/mod/shelf_events.mod
-    printf '\npath="mod/shelf_events"\n' >> payload/optional-events/mod/shelf_events.mod
+    companion() {
+      mkdir -p "payload/optional-$1/mod"
+      cp -r "$2" "payload/optional-$1/mod/shelf_$1"
+      cp "$2/descriptor.mod" "payload/optional-$1/mod/shelf_$1.mod"
+      chmod u+w "payload/optional-$1/mod/shelf_$1.mod"
+      printf '\npath="mod/shelf_%s"\n' "$1" >> "payload/optional-$1/mod/shelf_$1.mod"
+    }
+    companion events ${./events-mod}
     unzip -p ${loader} version.dll > payload/optional-loader/version.dll
     unzip -p ${loader} LICENSE > payload/licenses/loader.txt
     echo '68387a178e35b864e07dd37cb829927716f74e5e9dc3f3df349fe61598670c35  payload/optional-loader/version.dll' | sha256sum -c -
