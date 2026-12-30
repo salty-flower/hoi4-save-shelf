@@ -1,4 +1,5 @@
 #include "shelf.hpp"
+#include "policy.hpp"
 #include <objbase.h>
 #include <set>
 #include <shlobj.h>
@@ -34,6 +35,7 @@ struct Temp {
 struct Source {
     Handle file;
     Header h;
+    SaveFormat format;
     explicit Source(const fs::path &p)
         : file(CreateFileW(p.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT, nullptr)) {
@@ -49,8 +51,8 @@ struct Source {
         check(safe_name(name), "unsafe save name");
         strcpy(h.name, name.c_str());
         auto header = read(0, 8192);
-        std::string_view magic(reinterpret_cast<char *>(header.data()), 7);
-        check(magic == "HOI4txt" || magic == "HOI4bin", "unknown save format");
+        format = save_format(header);
+        check(format != SaveFormat::unknown, "unknown save format");
         strcpy(h.game, campaign(header).c_str());
     }
     Bytes read(size_t i, size_t max = chunk) {
@@ -149,25 +151,14 @@ void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t reta
         return;
     std::sort(files.begin(), files.end());
     files.resize(files.size() - retain);
-    struct Group {
-        Entry snapshot;
-        size_t count = 0;
-    };
-    std::map<std::string, Group> groups;
     std::map<std::string, Entry, NameLess> names;
     for (auto &[id, a] : c) {
         if (!a->hidden && !names.emplace(a->h.name, a).second) {
             log(dir, "Conflicting archive names, kept originals");
             return;
         }
-        if (*a->h.game) {
-            auto &g = groups[a->h.game];
-            g.count = std::max<size_t>(g.count, a->h.ordinal + 1);
-            if (!a->hidden && !*a->h.base && a->h.ordinal % group == 0 &&
-                (!g.snapshot || a->h.ordinal > g.snapshot->h.ordinal))
-                g.snapshot = a;
-        }
     }
+    SnapshotPolicy policy(c);
     for (auto &[stamp, p] : files) {
         // A restarting game holds this lock while waiting for worker.lock.
         try {
@@ -190,13 +181,8 @@ void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t reta
                     log(dir, "Name in use, kept original: " + utf8(p.filename()));
                 continue;
             }
-            auto &g = groups[source.h.game];
-            source.h.ordinal = g.count;
-            Entry ref = (*source.h.game && g.snapshot && g.count - g.snapshot->h.ordinal < group)
-                            ? g.snapshot
-                            : nullptr;
-            if (!ref && g.count % group)
-                source.h.ordinal = g.count = (g.count / group + 1) * group;
+            auto [ref, ordinal] = policy.plan(source.h.game, source.format);
+            source.h.ordinal = ordinal;
             if (space(dir) < 64 * chunk + source.h.size * (ref ? 2 : 1) + chunk) {
                 log(dir, "Low space, kept originals");
                 break;
@@ -206,7 +192,7 @@ void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t reta
             encode(source, nullptr, full.path);
             if (ref)
                 encode(source, ref, delta.path);
-            bool use = ref && fs::file_size(delta.path) < fs::file_size(full.path);
+            bool use = ref && worthwhile_delta(fs::file_size(full.path), fs::file_size(delta.path));
             Temp &chosen = use ? delta : full;
             if (fs::file_size(chosen.path) >= source.h.size)
                 continue;
@@ -216,9 +202,7 @@ void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t reta
             if (use)
                 saved->base = ref;
             check(same(source, saved), "round trip mismatch");
-            if (!ref)
-                g.snapshot = saved;
-            ++g.count;
+            policy.accept(saved, source.format);
             names.emplace(source.h.name, saved);
             c.emplace(id, saved);
             source.retire();
