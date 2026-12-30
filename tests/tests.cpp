@@ -121,6 +121,9 @@ void tests(const fs::path &root) {
         conflict = false;
         try { offline(saves, "*"); } catch (const std::exception &) { conflict = true; }
         check(conflict, "ambiguous recovery");
+        fs::remove(path);
+        offline(saves, first->h.name);
+        check(all(path) == original, "exact legacy recovery");
         fs::remove(duplicate);
     }
     check(deltas > 0, "no delta produced");

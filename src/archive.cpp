@@ -291,15 +291,20 @@ void recover(const Catalog &entries, const fs::path &saves, const std::string &n
     auto dir = saves / L"Save Shelf";
     bool found = false;
     std::map<std::string, size_t, NameLess> counts;
-    for (auto &[_, a] : entries)
-        if (!a->hidden)
-            ++counts[a->h.name];
+    size_t exact = 0;
     for (auto &[_, a] : entries) {
-        if (a->hidden || (name != "*" && !same_name(name, a->h.name)))
+        if (a->hidden)
+            continue;
+        ++counts[a->h.name];
+        if (name == a->h.name)
+            ++exact;
+    }
+    for (auto &[_, a] : entries) {
+        if (a->hidden || (name != "*" && (exact ? name != a->h.name : !same_name(name, a->h.name))))
             continue;
         found = true;
         try {
-            check(counts.at(a->h.name) == 1, "ambiguous archive name");
+            check(exact == 1 || counts.at(a->h.name) == 1, "ambiguous archive name");
             auto dest = saves / fs::path(reinterpret_cast<const char8_t *>(a->h.name));
             if (fs::exists(dest)) {
                 Source existing(dest);

@@ -37,7 +37,7 @@ Custom user directories are unsupported.
    Never overwrite another loader or change Windows system files.
    The performance accelerator itself is optional.
 4. Leave `archive=0` for the first launch.
-   Reach the main menu and look in `save games/Save Shelf/shelf.log` for a new `Ready` or `Mounting` line.
+   Reach the main menu and look in `save games/Save Shelf/shelf.log` for a new `Ready` or `Mounted` line.
    Quit normally.
 5. To opt in, set `archive=1` under `[shelf]` in the INI.
    After a clean exit, wait for `hoi4_shelf_worker.exe` to finish before relaunching.
@@ -68,6 +68,7 @@ Set `archive=0` and close the game before recovery.
 Wait for the previous worker to exit, including in other Wine prefixes.
 Existing files must match content and timestamp.
 Different or ambiguous names (including case collisions) cause incomplete recovery.
+For case-only archive collisions, request one exact spelling at a time in separate backup copies.
 Keep all archives and inspect conflicts on a separate backup before uninstalling.
 
 * **Through the game** — create UTF-8 `plugins/hoi4_shelf_restore.txt`.

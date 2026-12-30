@@ -138,7 +138,8 @@ Entry local_entry(const Catalog &entries, std::string_view path) {
     if (path.empty() || path.find_first_of("/\\") != path.npos)
         return {};
     for (auto &[_, a] : entries)
-        if (!a->hidden && same_name(path, a->h.name))
+        // Destructive operations must never target a case-only sibling.
+        if (!a->hidden && path == a->h.name)
             return a;
     return {};
 }
@@ -281,6 +282,7 @@ DWORD WINAPI start(void *module) {
             std::lock_guard lock(session.mutex);
             if (!init() || !path())
                 return false;
+            bool complete = true;
             for (auto &[id, a] : entries) {
                 auto zip = mount_name(a);
                 if (a->hidden) {
@@ -295,23 +297,36 @@ DWORD WINAPI start(void *module) {
                     check(mount(io.get(), zip.c_str(), "save games", 1) != 0, "PhysFS mount failed");
                     io.release();
                 } catch (const std::exception &e) {
+                    complete = false;
                     log(dir, "Retry " + id + " - " + e.what());
                 }
             }
-            return true;
+            return complete;
         };
-        install();
         auto visible = std::count_if(entries.begin(), entries.end(),
                                      [](const auto &item) { return !item.second->hidden; });
-        log(dir, "Mounting " + std::to_string(visible) + " saves");
-        if (!entries.empty() || (!incomplete && enabled(plugins)) || fs::exists(plugins / request_name))
+        bool started = false;
+        auto refresh = [&] {
+            bool complete = install();
+            if (started)
+                return;
+            bool recovery = fs::exists(plugins / request_name);
+            if ((!complete || incomplete) && !recovery)
+                return;
+            if (complete && !incomplete)
+                log(dir, "Mounted " + std::to_string(visible) + " saves");
             try {
-#ifndef SHELF_MOCK_HOST
+#ifdef SHELF_MOCK_HOST
+                std::ofstream(dir / "worker.started") << "ok";
+#else
                 worker(plugins);
 #endif
+                started = true;
             } catch (const std::exception &e) {
                 log(dir, e.what());
             }
+        };
+        refresh();
         if (visible)
             for (int elapsed = 1; elapsed <= 120; ++elapsed) {
                 Sleep(1000);
@@ -324,7 +339,7 @@ DWORD WINAPI start(void *module) {
                         log(dir, e.what());
                     }
                 }
-                install();
+                refresh();
             }
     } catch (const std::exception &e) {
         try {

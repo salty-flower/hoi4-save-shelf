@@ -21,9 +21,9 @@ extern "C" int mount_io(void *, const char *name, const char *, int) {
     return 1;
 }
 extern "C" int unmount_io(const char *name) { return int(mounted.erase(name)); }
-extern "C" __attribute__((noinline)) int remove_save(const char *) {
+extern "C" __attribute__((noinline)) int remove_save(const char *name) {
     InterlockedIncrement(&calls);
-    return 0;
+    return DeleteFileA(name) != 0;
 }
 int main() try {
     auto dir = shelf_dir(".");
@@ -34,22 +34,43 @@ int main() try {
         check(LoadLibraryW(L".\\mock.dll") != nullptr, "plugin did not load");
         for (int i = 0; i < 100 && !fs::exists(dir / "game.lock"); ++i)
             Sleep(50);
+        Sleep(500);
         check(fs::exists(dir / "game.lock") && attempts == 0, "did not wait for worker");
     }
+    for (int i = 0; i < 100 && successes == 0; ++i)
+        Sleep(20);
+    check(successes == 1 && !fs::exists(dir / "worker.started"), "worker before successful retry");
     for (int i = 0; i < 450; ++i) {
         std::ifstream log(dir / "shelf.log");
         std::string line;
         while (std::getline(log, line)) {
             if (line.find("Deletion ready") == line.npos)
                 continue;
-            check(attempts >= 3 && successes == 2, "mount retry or isolation failed");
+            check(attempts >= 3 && successes == 2 && fs::exists(dir / "worker.started"), "mount retry or isolation failed");
             auto fn = reinterpret_cast<int (*)(const char *)>(
                 GetProcAddress(GetModuleHandleW(nullptr), "?PHYSFS_delete@@YAHPEBD@Z"));
-            check(fn && fn("save games/TEST SAVE.hoi4") && calls == 1, "delete hook failed");
+            const char *raw = "save games/second.hoi4";
+            const char *temp = "save games/second_temp.hoi4";
+            for (bool overwrite : {false, true}) {
+                std::ofstream(raw) << "HOI4txt newer";
+                if (overwrite)
+                    std::ofstream(temp) << "HOI4txt replacement";
+                check(fn && fn(raw) && !fs::exists(raw), "raw delete failed");
+                if (overwrite)
+                    fs::rename(temp, raw);
+                for (auto &[_, a] : catalog(dir))
+                    check(!a->hidden && !fs::exists(a->pending()), "case sibling touched");
+            }
+            check(fn("save games/Test save.hoi4") && calls == 3, "delete hook failed");
             auto entries = catalog(dir);
             for (auto &[_, a] : entries)
                 check(a->hidden == (std::string(a->h.name) == "Test save.hoi4"),
                       "wrong stale temp handling");
+            std::ofstream(temp) << "HOI4txt updated";
+            check(fn("save games/Second.hoi4"), "genuine overwrite failed");
+            for (auto &[_, a] : catalog(dir))
+                if (std::string(a->h.name) == "Second.hoi4")
+                    check(!a->hidden && fs::exists(a->pending()), "missing overwrite marker");
             std::cout << "PASS startup lock, mount retry, hooked deletion, stale temp\n";
             return 0;
         }
