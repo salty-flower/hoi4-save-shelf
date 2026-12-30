@@ -1,6 +1,7 @@
 #define SHELF_TEST
 #include "archive.cpp"
 #include "plugin.cpp"
+#include "front.hpp"
 #include <iostream>
 
 namespace {
@@ -192,7 +193,10 @@ void adaptive_policy(const fs::path &root) {
           "legacy mixed batch compatibility");
     std::cout << "PASS adaptive threshold, format isolation, incremental groups, deletion and legacy reads\n";
 }
+#include "history.hpp"
 void tests(const fs::path &root) {
+    history_tests(root / "history");
+    front_tests();
     adaptive_policy(root / "adaptive");
     configuration(root / "config");
     launch_tests(root / "launch");

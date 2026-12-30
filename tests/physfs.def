@@ -5,3 +5,8 @@ EXPORTS
 "?PHYSFS_mountIo@@YAHPEAUPHYSFS_Io@@PEBD1H@Z"=mount_io
 "?PHYSFS_unmount@@YAHPEBD@Z"=unmount_io
 "?PHYSFS_delete@@YAHPEBD@Z"=remove_save
+"?PHYSFS_openWrite@@YAPEAUPHYSFS_File@@PEBD@Z"=open_write
+"?PHYSFS_openAppend@@YAPEAUPHYSFS_File@@PEBD@Z"=open_append
+"?PHYSFS_writeBytes@@YA_JPEAUPHYSFS_File@@PEBX_K@Z"=write_bytes
+"?PHYSFS_close@@YAHPEAUPHYSFS_File@@@Z"=close_file
+"?PHYSFS_seek@@YAHPEAUPHYSFS_File@@_K@Z"=seek_file

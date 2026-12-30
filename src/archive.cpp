@@ -1,5 +1,5 @@
 #include "shelf.hpp"
-#include "policy.hpp"
+#include "history.hpp"
 #include <objbase.h>
 #include <set>
 #include <shlobj.h>
@@ -7,31 +7,6 @@
 using namespace shelf;
 
 namespace {
-struct Handle {
-    HANDLE h;
-    explicit Handle(HANDLE v) : h(v) {
-        check(h && h != INVALID_HANDLE_VALUE, "file or process unavailable");
-    }
-    ~Handle() { CloseHandle(h); }
-    Handle(const Handle &) = delete;
-};
-struct Temp {
-    fs::path path;
-    ~Temp() {
-        if (!path.empty())
-            DeleteFileW(path.c_str());
-    }
-    void commit(const fs::path &dest, FILETIME *stamp = nullptr) {
-        Handle f(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
-                             OPEN_EXISTING, 0, nullptr));
-        if (stamp)
-            check(SetFileTime(f.h, nullptr, nullptr, stamp), "cannot restore timestamp");
-        check(FlushFileBuffers(f.h), "flush failed");
-        check(MoveFileExW(path.c_str(), dest.c_str(), MOVEFILE_WRITE_THROUGH),
-              "commit failed or destination exists");
-        path.clear();
-    }
-};
 struct Source {
     Handle file;
     Header h;
@@ -72,31 +47,8 @@ struct Source {
     }
 };
 void encode(Source &src, const Entry &base, const fs::path &target) {
-    auto h = src.h;
-    if (base)
-        strcpy(h.base, utf8(base->path.stem()).c_str());
     std::ofstream out(target, std::ios::binary | std::ios::trunc);
-    std::vector<Part> parts((h.size + chunk - 1) / chunk);
-    out.seekp(sizeof h + parts.size() * sizeof(Part));
-    std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> ctx(ZSTD_createCCtx(), ZSTD_freeCCtx);
-    check(bool(ctx), "no encoder");
-    Bytes coded(ZSTD_compressBound(chunk));
-    for (size_t i = 0; i < parts.size(); ++i) {
-        auto bytes = src.read(i);
-        Bytes dict;
-        if (base && i < base->parts.size())
-            dict = base->decode(i);
-        auto n = ZSTD_compress_usingDict(ctx.get(), coded.data(), coded.size(), bytes.data(),
-                                         bytes.size(), dict.data(), dict.size(), 6);
-        check(!ZSTD_isError(n), "compression failure");
-        write_exact(out, coded.data(), n);
-        parts[i] = {u32(n), crc(bytes.data(), bytes.size())};
-        h.checksum = crc(bytes.data(), bytes.size(), h.checksum);
-    }
-    h.metadata = seal(h, parts);
-    out.seekp(0);
-    write_exact(out, &h, sizeof h);
-    write_exact(out, parts.data(), parts.size() * sizeof(Part));
+    encode_stream(src, base, out);
     out.close();
     check(bool(out), "archive close failed");
 }
@@ -129,16 +81,6 @@ void restore(const Entry &a, const fs::path &saves, SpaceProbe space = available
 }
 // Slot count can be overridden at launch. Protect existing rotation files
 // even when many more recent manual saves would push them out of the window.
-bool autosave(std::wstring stem) {
-    for (auto &ch : stem)
-        if (ch >= L'A' && ch <= L'Z')
-            ch += L'a' - L'A';
-    if (stem == L"autosave" || stem == L"oldautosave" || stem == L"olderautosave")
-        return true;
-    constexpr std::wstring_view prefix = L"autosave_";
-    return stem.starts_with(prefix) && stem.size() > prefix.size() &&
-           stem.find_first_not_of(L"0123456789", prefix.size()) == stem.npos;
-}
 void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t retain,
              SpaceProbe space = available) {
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
@@ -219,6 +161,7 @@ void collect(Catalog &entries) {
         if (!DeleteFileW(e->path.c_str()))
             return false;
         DeleteFileW(e->marker().c_str());
+        DeleteFileW(e->tag_path().c_str());
         return true;
     };
     std::erase_if(entries, [&](const auto &pair) {
@@ -235,11 +178,36 @@ void collect(Catalog &entries) {
         return !a->base && a->hidden && !pinned.contains(pair.first) && unlink(a);
     });
 }
-void replaced(const fs::path &saves, Catalog &entries) {
+void preserve_version(const Entry &a, Catalog &entries) {
+    MemorySave old;
+    old.raw.reserve(a->h.size);
+    for (size_t i = 0; i < a->parts.size(); ++i) {
+        auto block = a->decode(i);
+        old.raw.insert(old.raw.end(), block.begin(), block.end());
+    }
+    check(crc(old.raw.data(), old.raw.size()) == a->h.checksum, "damaged original");
+    old.init(fs::path(reinterpret_cast<const char8_t *>(a->h.name)), a->h.time);
+    for (auto &[_, version] : entries) {
+        if (version->hidden || strcmp(version->h.name, old.h.name))
+            continue;
+        check(version->h.size == old.raw.size(), "history name conflict");
+        for (size_t i = 0; i < version->parts.size(); ++i) {
+            auto block = version->decode(i);
+            auto raw = old.read(i);
+            check(std::equal(block.begin(), block.end(), raw.begin(), raw.end()), "history mismatch");
+        }
+        return;
+    }
+    SnapshotPolicy policy(entries);
+    auto saved = publish_version(old, a->path.parent_path(), policy);
+    entries.emplace(utf8(saved->path.stem()), saved);
+}
+void replaced(const fs::path &saves, Catalog &entries, bool history) {
     for (auto &[id, a] : entries) {
         if (a->hidden || !fs::exists(a->pending()))
             continue;
-        auto p = saves / fs::path(reinterpret_cast<const char8_t *>(a->h.name));
+        auto title = display_name(a);
+        auto p = saves / fs::path(reinterpret_cast<const char8_t *>(title.c_str()));
         if (!fs::exists(p) || fs::exists(saves / (p.stem().wstring() + L"_temp.hoi4"))) {
             DeleteFileW(a->pending().c_str());
             continue;
@@ -253,6 +221,8 @@ void replaced(const fs::path &saves, Catalog &entries) {
             }
             Source replacement(p);
             if (a->identity(replacement.file.h) == expected) {
+                if (history)
+                    preserve_version(a, entries);
                 a->hide();
                 log(a->path.parent_path(), "Replaced " + std::string(a->h.name));
             } else
@@ -270,7 +240,7 @@ void cleanup(const fs::path &dir) {
             continue;
         auto suffix = name.substr(36);
         bool ours = suffix == ".full.tmp" || suffix == ".delta.tmp" || suffix == ".partial";
-        for (std::string prefix : {".deleted.", ".replacing."}) {
+        for (std::string prefix : {".deleted.", ".replacing.", ".labels."}) {
             if (!suffix.starts_with(prefix) || !suffix.ends_with(".tmp"))
                 continue;
             if (suffix.size() <= prefix.size() + 4)
@@ -328,7 +298,7 @@ void offline(const fs::path &saves, const std::string &name) {
     auto entries = catalog(dir, &incomplete);
     recover(entries, saves, name, incomplete);
 }
-void run(const fs::path &root, const fs::path &plugins) {
+void run(const fs::path &root, const fs::path &plugins, u64 since = 0) {
     auto dir = shelf_dir(root), saves = root / L"save games";
     if (!fs::is_directory(saves))
         return;
@@ -338,11 +308,12 @@ void run(const fs::path &root, const fs::path &plugins) {
     const auto request = plugins / request_name;
     bool incomplete = false;
     auto entries = catalog(dir, &incomplete);
-    if (!incomplete) {
-        replaced(saves, entries);
-        collect(entries);
-    }
+    auto config = settings(plugins);
+    if (!incomplete)
+        replaced(saves, entries, config.history);
     if (fs::exists(request)) {
+        if (!incomplete)
+            collect(entries);
         std::ifstream in(request);
         std::string name;
         std::getline(in, name);
@@ -352,7 +323,12 @@ void run(const fs::path &root, const fs::path &plugins) {
         return;
     }
     if (!incomplete) {
-        auto config = settings(plugins);
+        if (config.history && since) {
+            History history(dir, config, entries);
+            history.scan(since, [&](const Entry &a) { entries.emplace(utf8(a->path.stem()), a); }, true);
+        }
+        // Keep deletion markers through the scan of still-live slots.
+        collect(entries);
         if (config.archive)
             compact(saves, dir, entries, config.keep_manual);
     }
@@ -385,10 +361,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arg, int) {
               "Documents unavailable");
         auto root = fs::path(doc) / L"Paradox Interactive/Hearts of Iron IV";
         CoTaskMemFree(doc);
+        FILETIME started{}, exit{}, kernel{}, user{};
+        auto since = GetProcessTimes(game.h, &started, &exit, &kernel, &user) ? ticks(started) : 0;
         check(WaitForSingleObject(game.h, INFINITE) == WAIT_OBJECT_0, "game wait failed");
         DWORD code;
         check(GetExitCodeProcess(game.h, &code) && code == 0, "unclean exit, skipping");
-        run(root, plugins);
+        run(root, plugins, since);
         return 0;
     } catch (const std::exception &e) {
         log(plugins, e.what());

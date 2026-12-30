@@ -1,0 +1,43 @@
+last_date = 1936.1.10
+
+tests = {
+	ShelfEveryTwoDays = {
+		success = {
+			always = no
+		}
+		fail = {
+			is_ironman = no
+			any_country = {
+				is_ai = no
+			}
+			set_temp_variable = { shelf_day = global.num_days }
+			modulo_temp_variable = { shelf_day = 2 }
+			check_variable = { shelf_day = 0 }
+		}
+		run_count = 2
+	}
+
+	HumanGermany = {
+		success = {
+			GER = {
+				is_ai = no
+			}
+		}
+		fail = {
+			always = no
+		}
+		run_count = 6
+	}
+
+	AIFrance = {
+		success = {
+			FRA = {
+				is_ai = yes
+			}
+		}
+		fail = {
+			always = no
+		}
+		run_count = 6
+	}
+}

@@ -25,3 +25,17 @@ A .deleted marker hides an entry before collection.
 A .replacing marker records the identity of a temporary save until replacement can be checked.
 An incomplete catalog prevents collection and automatic compression.
 Offline recovery acquires the session lock and never collects, compresses or overwrites existing names.
+
+History versions use the same archive format with a stable `SS-` recovery name.
+The name includes a shortened slot name, UTC file time and a CRC of the slot, size, footer tail and timestamp.
+Recognized autosave slots share a name so that renaming a file during rotation preserves its identity.
+The optional two-byte `.labels` sidecar stores before and after masks defined in [labels.hpp](../src/labels.hpp).
+Only the mounted title includes those labels.
+
+The first PhysFS close can precede a [second append stream](save-investigation.md).
+The plugin reads the published file, checks its size, timestamp, campaign and footer structure,
+then verifies every decoded block against the captured bytes.
+It does not validate the game's checksum algorithm.
+The pre-write hook also captures an existing slot before replacement.
+The exit scan can catch a final save still present on disk.
+History is best effort and cannot reconstruct an unsaved state.

@@ -52,3 +52,18 @@ Run the Windows worker's actual compact routine on private copies under Wine.
 Interrupt after 77 archives, reopen the catalog and resume.
 The resulting 27 full snapshots and 82 deltas occupied 220,981,728 bytes, matching the replay.
 Offline recovery followed by byte comparisons passed for all 140 files, including retained originals.
+
+## Late campaigns
+
+Select the 25 saves dated 1945–1962 by filename and replay them separately in modification order.
+This subset overlaps the collection above and contains 2,502.05 MiB of raw data.
+Campaign IDs can include divergent runs after a reload.
+Dates alone cannot establish that two saves share a single timeline.
+
+The previous policy used 131.99 MiB and separating formats alone used 108.37 MiB.
+The 25% policy used 103.76 MiB, down 21.4% from the previous policy.
+The 35% policy used 100.81 MiB on this subset.
+The Windows worker with one newer sentinel retained and `keep_manual = 1`
+produced nine snapshots and sixteen deltas totaling 108,795,302 bytes.
+All 25 recovered files matched their sources.
+This comparison measures archive size, including headers and block tables, without filesystem overhead.

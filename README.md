@@ -6,6 +6,10 @@ Keep old campaigns in the normal Hearts of Iron IV load menu while saving disk s
 Save Shelf protects autosaves and keeps the newest 30 manual saves by default and compresses eligible older saves after a clean exit.
 Loading a save reads only the blocks the game requests.
 
+Enable [optional history](docs/installation.md#optional-save-history) to revisit overwritten manual saves and rotated autosaves.
+Event labels identify nearby saves in the normal load menu.
+History occupies additional disk space until you delete versions.
+
 **Preview — make an independent backup first.**
 Install the win64 ZIP manually once.
 Verify the plugin starts, then set `archive = true` in `plugins/hoi4_shelf.toml` to allow removal of verified originals.

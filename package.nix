@@ -7,7 +7,7 @@
   unzip,
 }:
 let
-  version = "0.2.1";
+  version = "0.3.0";
   binaries = callPackage ./binaries.nix { inherit version minhook; };
   loader = fetchurl {
     url = "https://github.com/nsYW/HOI4-Perf-Accelerator/releases/download/v1.2.5/HOI4-Perf-Accelerator-win64.zip";
@@ -28,6 +28,11 @@ runCommand "hoi4-save-shelf-release-${version}"
     chmod -R u+w payload
     cp -r ${binaries}/tests "$out/"
     cp ${./config/hoi4_shelf.toml} payload/plugins/hoi4_shelf.toml
+    mkdir -p payload/optional-events/mod
+    cp -r ${./events-mod} payload/optional-events/mod/shelf_events
+    cp ${./events-mod/descriptor.mod} payload/optional-events/mod/shelf_events.mod
+    chmod u+w payload/optional-events/mod/shelf_events.mod
+    printf '\npath="mod/shelf_events"\n' >> payload/optional-events/mod/shelf_events.mod
     unzip -p ${loader} version.dll > payload/optional-loader/version.dll
     unzip -p ${loader} LICENSE > payload/licenses/loader.txt
     echo '68387a178e35b864e07dd37cb829927716f74e5e9dc3f3df349fe61598670c35  payload/optional-loader/version.dll' | sha256sum -c -
