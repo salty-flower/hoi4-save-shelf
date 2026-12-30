@@ -1,3 +1,17 @@
+## v0.2.1 · Preview / 预览版
+
+Fast restarts now interrupt compression between saves.
+Recovery reports filename conflicts, including case-only collisions.
+The plugin retries individual mounts and recognizes abandoned temporary saves.
+The worker locks across Wine prefixes and clears its own unfinished files inside Save Shelf.
+Wait for the worker to exit before restoring.
+Back up before enabling automatic compression.
+
+快速重启会在文件之间停止压缩，恢复时会报告同名和大小写冲突。
+插件支持单档挂载重试，并识别启动时残留的临时存档。
+后台程序增加跨 Wine 前缀锁，清理 Save Shelf 目录内自己的临时文件。
+恢复前请等待后台进程退出，开启自动压缩前请备份。
+
 ## v0.2.0 · Public preview / 公开预览
 
 Keep the latest 30 saves unchanged and load older campaigns directly in the game.

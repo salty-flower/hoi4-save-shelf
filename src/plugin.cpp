@@ -138,7 +138,7 @@ Entry local_entry(const Catalog &entries, std::string_view path) {
     if (path.empty() || path.find_first_of("/\\") != path.npos)
         return {};
     for (auto &[_, a] : entries)
-        if (!a->hidden && path == a->h.name)
+        if (!a->hidden && same_name(path, a->h.name))
             return a;
     return {};
 }
@@ -146,6 +146,8 @@ std::string mount_name(const Entry &a) { return "shelf-" + utf8(a->path.stem()) 
 #ifndef SHELF_TEST
 struct Session {
     Catalog entries;
+    std::map<std::string, Archive::Signature, NameLess> stale;
+    std::unique_ptr<FileLock> game, guard;
     fs::path dir;
     std::mutex mutex;
     int (*unmount)(const char *) = nullptr;
@@ -169,7 +171,8 @@ int delete_save(const char *path) noexcept {
         // HOI4 also deletes the destination just before moving a completed
         // _temp.hoi4 over it. Leave the archive intact until the rename succeeds.
         auto temp = physical.parent_path() / (physical.stem().wstring() + L"_temp.hoi4");
-        if (fs::exists(temp)) {
+        auto old = session.stale.find(a->h.name);
+        if (fs::exists(temp) && (old == session.stale.end() || old->second != a->temporary_id(temp))) {
             a->stage(temp);
             log(session.dir, "Awaiting replacement " + std::string(a->h.name));
             return 1;
@@ -197,7 +200,7 @@ void enable_delete(HMODULE game) {
               MH_EnableHook(reinterpret_cast<void *>(remove)) == MH_OK,
           "cannot enable native save deletion");
 }
-void worker(const fs::path &plugins) {
+[[maybe_unused]] void worker(const fs::path &plugins) {
     auto exe = plugins / L"hoi4_shelf_worker.exe";
     auto command = L"\"" + exe.wstring() + L"\" " + std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW info{};
@@ -228,24 +231,51 @@ DWORD WINAPI start(void *module) {
         check(init() && path(), "PhysFS did not initialize");
         auto root = fs::path(reinterpret_cast<const char8_t *>(path()));
         auto dir = shelf_dir(root);
+#ifdef SHELF_MOCK_HOST
+        check(fs::equivalent(root, fs::current_path()), "mock directory mismatch");
+#else
         PWSTR doc = nullptr;
         check(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &doc)),
               "Documents unavailable");
         auto standard = fs::path(doc) / L"Paradox Interactive/Hearts of Iron IV";
         CoTaskMemFree(doc);
         check(fs::equivalent(root, standard), "custom user directory not supported");
+#endif
         fs::create_directories(dir);
-        HANDLE guard = CreateFileW((dir / L"worker.lock").c_str(), GENERIC_WRITE, 0, nullptr,
-                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        check(guard != INVALID_HANDLE_VALUE, "another session or archive operation is active");
-        // Keep the session lock until process exit. The worker waits on our process.
+        session.game = std::make_unique<FileLock>(dir / L"game.lock", 100);
+        session.guard = std::make_unique<FileLock>(dir / L"worker.lock", 1200);
         bool incomplete = false;
         session.dir = dir;
         auto &entries = session.entries;
         entries = catalog(dir, &incomplete);
+        // Do not expose an arbitrary winner for legacy case collisions.
+        std::map<std::string, size_t, NameLess> counts;
+        for (auto &[_, a] : entries)
+            if (!a->hidden)
+                ++counts[a->h.name];
+        std::erase_if(entries, [&](const auto &item) {
+            auto &a = item.second;
+            if (a->hidden || counts.at(a->h.name) == 1)
+                return false;
+            incomplete = true;
+            log(dir, "Ambiguous name, skipped " + item.first + " " + a->h.name);
+            return true;
+        });
         if (entries.empty() && !fs::exists(plugins / request_name) && !enabled(plugins)) {
             log(dir, "Ready. Automatic archiving disabled.");
             return 0;
+        }
+        for (auto &[_, a] : entries) {
+            if (a->hidden)
+                continue;
+            try {
+                auto p = fs::path(reinterpret_cast<const char8_t *>(a->h.name));
+                auto temp = dir.parent_path() / (p.stem().wstring() + L"_temp.hoi4");
+                if (fs::exists(temp))
+                    session.stale.emplace(a->h.name, a->temporary_id(temp));
+            } catch (const std::exception &e) {
+                log(dir, e.what());
+            }
         }
         auto install = [&] {
             std::lock_guard lock(session.mutex);
@@ -260,18 +290,28 @@ DWORD WINAPI start(void *module) {
                 }
                 if (point(zip.c_str()))
                     continue;
-                auto io = std::make_unique<Stream>(std::make_shared<View>(a));
-                check(mount(io.get(), zip.c_str(), "save games", 1) != 0, "PhysFS mount failed");
-                io.release();
+                try {
+                    auto io = std::make_unique<Stream>(std::make_shared<View>(a));
+                    check(mount(io.get(), zip.c_str(), "save games", 1) != 0, "PhysFS mount failed");
+                    io.release();
+                } catch (const std::exception &e) {
+                    log(dir, "Retry " + id + " - " + e.what());
+                }
             }
             return true;
         };
-        check(install(), "mount initialization failed");
+        install();
         auto visible = std::count_if(entries.begin(), entries.end(),
                                      [](const auto &item) { return !item.second->hidden; });
-        log(dir, "Mounted " + std::to_string(visible) + " saves");
+        log(dir, "Mounting " + std::to_string(visible) + " saves");
         if (!entries.empty() || (!incomplete && enabled(plugins)) || fs::exists(plugins / request_name))
-            worker(plugins);
+            try {
+#ifndef SHELF_MOCK_HOST
+                worker(plugins);
+#endif
+            } catch (const std::exception &e) {
+                log(dir, e.what());
+            }
         if (visible)
             for (int elapsed = 1; elapsed <= 120; ++elapsed) {
                 Sleep(1000);
@@ -279,6 +319,7 @@ DWORD WINAPI start(void *module) {
                 if (elapsed == 15) {
                     try {
                         enable_delete(m);
+                        log(dir, "Deletion ready");
                     } catch (const std::exception &e) {
                         log(dir, e.what());
                     }

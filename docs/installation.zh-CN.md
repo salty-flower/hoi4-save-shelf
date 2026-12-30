@@ -32,7 +32,7 @@
    否则只把 `optional-loader/version.dll` 复制到 `hoi4.exe` 旁边。
    不要覆盖其他加载器或修改 Windows 系统文件。
    无需安装加速器本体。
-4. 首次启动保持 `archive=0`，进入主菜单后，检查 `save games/Save Shelf/shelf.log` 末尾是否出现新的 `Ready` 或 `Mounted` 记录，然后正常退出。
+4. 首次启动保持 `archive=0`，进入主菜单后，检查 `save games/Save Shelf/shelf.log` 末尾是否出现新的 `Ready` 或 `Mounting` 记录，然后正常退出。
 5. 确认备份无误，在 INI 的 `[shelf]` 下改成 `archive=1`。
    此后正常退出游戏会触发归档，等 `hoi4_shelf_worker.exe` 结束再重启。
    若有超过 30 个符合条件的存档，检查日志中的 `Full` 或 `Delta`，再从原来的本地读档列表试读旧档。
@@ -58,7 +58,10 @@
 ## 恢复、升级与卸载
 
 先设为 `archive=0` 并关闭游戏。
-已有同名原件会跳过，请逐一检查被跳过的文件，确认全部可用前保留归档。
+等上一个后台进程结束，包括其他 Wine 前缀中的进程。
+若已有同名文件，必须同时匹配内容和修改时间。
+不同版本或仅大小写不同的重名归档会报告恢复不完整。
+请保留全部归档，另做备份后排查冲突，再卸载。
 
 - **通过游戏恢复** — 新建 UTF-8 文件 `plugins/hoi4_shelf_restore.txt`。
   第一行填写包含 `.hoi4` 的准确文件名，或填 `*` 恢复全部。
@@ -83,7 +86,7 @@ wine plugins/hoi4_shelf_worker.exe --restore "$(winepath -w "$saves")" '*'
 
 把 `'*'` 换成带引号的文件名即可单独恢复。
 后台进程没有窗口，退出码 1 表示失败或仅部分恢复。
-请检查两处日志、被跳过的同名文件，并在游戏里验证结果。
+请检查两处日志、同名冲突，并在游戏里验证结果。
 
 卸载、切回 Linux 原生版或重建 Proton 前缀前，先恢复全部并验证原件。
 升级时只替换本插件的 DLL 和 EXE，保留 INI。

@@ -37,7 +37,7 @@ Custom user directories are unsupported.
    Never overwrite another loader or change Windows system files.
    The performance accelerator itself is optional.
 4. Leave `archive=0` for the first launch.
-   Reach the main menu and look in `save games/Save Shelf/shelf.log` for a new `Ready` or `Mounted` line.
+   Reach the main menu and look in `save games/Save Shelf/shelf.log` for a new `Ready` or `Mounting` line.
    Quit normally.
 5. To opt in, set `archive=1` under `[shelf]` in the INI.
    After a clean exit, wait for `hoi4_shelf_worker.exe` to finish before relaunching.
@@ -65,8 +65,10 @@ If deletion fails, keep the archives and check the log before trying again.
 ## Recover and uninstall
 
 Set `archive=0` and close the game before recovery.
-Existing filenames are skipped.
-Check skipped files separately and keep the archive until you have verified every save.
+Wait for the previous worker to exit, including in other Wine prefixes.
+Existing files must match content and timestamp.
+Different or ambiguous names (including case collisions) cause incomplete recovery.
+Keep all archives and inspect conflicts on a separate backup before uninstalling.
 
 * **Through the game** — create UTF-8 `plugins/hoi4_shelf_restore.txt`.
   On line one put the exact filename including `.hoi4`, or `*` for all.
@@ -93,7 +95,7 @@ wine plugins/hoi4_shelf_worker.exe --restore "$(winepath -w "$saves")" '*'
 Replace `'*'` with a quoted filename to restore one save.
 The worker has no window.
 Exit code 1 means failure or partial recovery.
-Inspect both logs, check for skipped names, and verify the recovered files in game.
+Inspect both logs, check for conflicts, and verify the recovered files in game.
 
 Before uninstalling, switching to native Linux or replacing a Proton prefix, restore all and verify the copies.
 For upgrades replace only the Shelf DLL and EXE, preserving your INI.

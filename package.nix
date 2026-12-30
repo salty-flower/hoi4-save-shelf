@@ -7,7 +7,7 @@
   unzip,
 }:
 let
-  version = "0.2.0";
+  version = "0.2.1";
   binaries = callPackage ./binaries.nix { inherit version minhook; };
   loader = fetchurl {
     url = "https://github.com/nsYW/HOI4-Perf-Accelerator/releases/download/v1.2.5/HOI4-Perf-Accelerator-win64.zip";

@@ -1,0 +1,7 @@
+EXPORTS
+"?PHYSFS_isInit@@YAHXZ"=initialized
+"?PHYSFS_getWriteDir@@YAPEBDXZ"=write_dir
+"?PHYSFS_getMountPoint@@YAPEBDPEBD@Z"=point
+"?PHYSFS_mountIo@@YAHPEAUPHYSFS_Io@@PEBD1H@Z"=mount_io
+"?PHYSFS_unmount@@YAHPEBD@Z"=unmount_io
+"?PHYSFS_delete@@YAHPEBD@Z"=remove_save
