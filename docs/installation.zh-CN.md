@@ -32,7 +32,7 @@
    否则只把 `optional-loader/version.dll` 复制到 `hoi4.exe` 旁边。
    不要覆盖其他加载器或修改 Windows 系统文件。
    无需安装加速器本体。
-4. 首次启动保持 `archive=0`，进入主菜单后，检查 `save games/Save Shelf/shelf.log` 末尾是否出现新的 `Ready` 或 `Mounting` 记录，然后正常退出。
+4. 首次启动保持 `archive=0`，进入主菜单后，检查 `save games/Save Shelf/shelf.log` 末尾是否出现新的 `Ready` 或 `Mounted` 记录，然后正常退出。
 5. 确认备份无误，在 INI 的 `[shelf]` 下改成 `archive=1`。
    此后正常退出游戏会触发归档，等 `hoi4_shelf_worker.exe` 结束再重启。
    若有超过 30 个符合条件的存档，检查日志中的 `Full` 或 `Delta`，再从原来的本地读档列表试读旧档。
@@ -61,6 +61,7 @@
 等上一个后台进程结束，包括其他 Wine 前缀中的进程。
 若已有同名文件，必须同时匹配内容和修改时间。
 不同版本或仅大小写不同的重名归档会报告恢复不完整。
+仅大小写不同的重名归档，可在不同备份副本中按准确大小写逐个恢复。
 请保留全部归档，另做备份后排查冲突，再卸载。
 
 - **通过游戏恢复** — 新建 UTF-8 文件 `plugins/hoi4_shelf_restore.txt`。
