@@ -1,4 +1,5 @@
 EXPORTS
+shelf_mock_addresses DATA
 "?PHYSFS_isInit@@YAHXZ"=initialized
 "?PHYSFS_getWriteDir@@YAPEBDXZ"=write_dir
 "?PHYSFS_getMountPoint@@YAPEBDPEBD@Z"=point

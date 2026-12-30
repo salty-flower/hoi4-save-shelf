@@ -4,6 +4,10 @@ Group by campaign and format, refreshing snapshots when deltas save less than 25
 Opt in with `history = true` to keep compressed manual and automatic save versions.
 Optional event labels mark nearby saves. Delete history manually to reclaim space.
 Front labels skip backward dates. The exit scan skips full reads of known history versions.
+Opt in with `checkpoints = true` to save every `checkpoint_days` in-game days, independent of the game's autosave.
+List events in `save_triggers` to save around wars, war goal justifications and large reorganizations.
+`reorganize_divisions` sets the size threshold.
+Both need history and the exact 1.20.2.1 game build, need no mod, and write only `shelf_auto.hoi4`.
 Experimental stream capture is off by default and verifies all bytes against the published save.
 When migrating from INI, copying the supplied TOML resets automatic compression to off.
 
@@ -11,6 +15,10 @@ When migrating from INI, copying the supplied TOML resets automatic compression 
 设置 `history = true` 可另存手动档和自动档的压缩历史，可选事件标签标记附近存档。
 历史版本需手动删除才能回收空间。
 游戏日期倒退时跳过调兵比较，退出扫描不再整档读回已记录的历史版本。
+设置 `checkpoints = true` 可每隔 `checkpoint_days` 个游戏内天数存档，不依赖游戏自带的自动保存。
+在 `save_triggers` 中列出事件，可在开战、正当化战争目标和大规模调整部队时存档。
+规模门槛由 `reorganize_divisions` 设置。
+两者都需开启历史，仅支持 1.20.2.1，不需要模组，只写入 `shelf_auto.hoi4`。
 实验性写入流捕获默认关闭，开启后仍会逐字节核对最终文件。
 从 INI 升级时，复制随包 TOML 会关闭自动归档，如需开启请重新设置 `archive = true`。
 

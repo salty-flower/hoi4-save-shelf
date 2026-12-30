@@ -22,7 +22,7 @@ runCommand "hoi4-save-shelf-${version}" { } ''
     -I${zstd.dev}/include -L${zstd.out}/lib -I${./src}
   )
   build() {
-    ${win.stdenv.cc}/bin/x86_64-w64-mingw32-g++ "''${flags[@]}" "$@" -lzstd -lshell32 -lole32 -luuid
+    ${win.stdenv.cc}/bin/x86_64-w64-mingw32-g++ "''${flags[@]}" "$@" -lzstd -lshell32 -lole32 -luuid -lbcrypt
   }
   ${win.stdenv.cc}/bin/x86_64-w64-mingw32-gcc -O2 -c \
     ${minhook}/src/{buffer.c,hook.c,trampoline.c,hde/hde64.c}

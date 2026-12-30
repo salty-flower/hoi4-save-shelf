@@ -17,9 +17,16 @@ let
   options = map (
     line:
     let
+      choices = match "SHELF_CHOICES\\([A-Za-z]+, ([a-z][a-z0-9_]*), ([a-z_, ]+)\\)" line;
       parsed = match "SHELF_OPTION\\((bool|size_t), ([a-z][a-z0-9_]*), (true|false|[1-9][0-9]*)\\)" line;
     in
-    if
+    if choices != null then
+      {
+        name = builtins.elemAt choices 0;
+        value = [ ];
+        choices = filter isString (split ", " (builtins.elemAt choices 1));
+      }
+    else if
       parsed == null
       || (
         (builtins.elemAt parsed 0 == "bool")
@@ -31,9 +38,10 @@ let
       {
         name = builtins.elemAt parsed 1;
         value = builtins.fromJSON (builtins.elemAt parsed 2);
+        choices = [ ];
       }
   ) (lines (readFile ../src/settings.def));
-  defaults = listToAttrs options;
+  defaults = listToAttrs (map (o: { inherit (o) name value; }) options);
   sample = fromTOML (readFile ./hoi4_shelf.toml);
   validate =
     file:
@@ -48,12 +56,22 @@ let
       checkRow =
         option:
         let
-          pattern = "[|] `${option.name}` [|] `${toJSON option.value}` [|] [^[:space:]|][^|]+ [|]";
+          pattern = "[|] `${option.name}` [|] `${
+            builtins.replaceStrings [ "[" "]" ] [ "[[]" "[]]" ] (toJSON option.value)
+          }` [|] [^[:space:]|][^|]+ [|]";
         in
-        if length (filter (line: match pattern line != null) rows) == 1 then
+        if
+          length (
+            filter (
+              line:
+              match pattern line != null
+              && builtins.all (choice: match ".*`\"${choice}\"`.*" line != null) option.choices
+            ) rows
+          ) == 1
+        then
           true
         else
-          throw "${toString file}: document ${option.name}, its default ${toJSON option.value} and meaning exactly once";
+          throw "${toString file}: document ${option.name}, its default ${toJSON option.value} meaning and every choice exactly once";
     in
     builtins.all checkRow options
     && (length rows == length options || throw "Extra option row in ${toString file}");

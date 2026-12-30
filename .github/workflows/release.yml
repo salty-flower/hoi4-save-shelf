@@ -31,9 +31,11 @@ jobs:
           zip="HOI4-Save-Shelf-v$version-win64.zip"
           cmp "release/$zip" "workshop/$zip"
           unzip -t "release/$zip"
-          unzip -p "release/$zip" optional-events/mod/shelf_events.mod | grep -Fx 'path="mod/shelf_events"'
-          markers=common/on_actions/hoi4_save_shelf_events.txt
-          unzip -p "release/$zip" "optional-events/mod/shelf_events/$markers" | cmp - "$GITHUB_WORKSPACE/events-mod/$markers"
+          companion() {
+            unzip -p "release/$zip" "optional-$1/mod/shelf_$1.mod" | grep -Fx "path=\"mod/shelf_$1\""
+            unzip -p "release/$zip" "optional-$1/mod/shelf_$1/$2" | cmp - "$GITHUB_WORKSPACE/$1-mod/$2"
+          }
+          companion events common/on_actions/hoi4_save_shelf_events.txt
           unzip -p "release/$zip" plugins/hoi4_shelf.toml | cmp - "$GITHUB_WORKSPACE/config/hoi4_shelf.toml"
           grep -Fx "version=\"$version\"" workshop/descriptor.mod
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

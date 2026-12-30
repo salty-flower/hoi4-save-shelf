@@ -2,7 +2,8 @@
 
 These are isolated experiments on the Windows game under Proton Experimental.
 Both paths verify completed files. Stream capture is experimental and opt-in.
-No experiment below enables automatic console input or changes the shipped playset.
+No experiment below uses automatic console input.
+The optional checkpoints shipped with the plugin are described in [their own section](#shipped-checkpoints).
 
 ## What constitutes a complete write
 
@@ -127,7 +128,6 @@ The game updated `continue_game.json` to point to the latest checkpoint.
 
 The Windows 1.20.2.1 build can activate scripted checkpoints without enabling AI for human countries.
 This is an internal implementation detail, outside the public plugin API.
-The release package does not call it.
 
 The experiment used Steam build 27391996 under Proton Experimental.
 The executable SHA-256 was `d4584fdaf6593ca08696715c8fb773a87bde28727c92b6b7f796c9b01aab16fe`.
@@ -218,10 +218,90 @@ The interactive command reported that tests were now on.
   It does not establish recovery from disk exhaustion, an unwritable directory or serialization failure.
 
 This mechanism still creates a game file and requires turning on the test system.
-It may also activate unrelated bundled tests in a normal installation.
+Without a mod that replaces the `tests` directory it also activates the bundled tests.
 No supported background save entry point was identified among the Windows game's public exports.
-The current evidence does not justify disabling native saves, fabricating success for writes,
-typing commands automatically or enabling test bundles in a normal playset.
+The current evidence does not justify disabling native saves, fabricating success for writes
+or typing commands automatically.
+
+## Checkpoints and event saves
+
+The plugin calls the save function of the game directly, on the main thread, from the function the game runs once per frame.
+The game's own autosave calls the same save function from inside that per-frame function.
+The scripted tests described above are no longer involved, so no mod is needed and the game's bundled tests stay available.
+
+Each save description names the file, and the plugin always uses `shelf_auto.hoi4`.
+Setting the request byte of the native autosave was tried first and has a flaw:
+every executed hour of the clock clears that byte before the game decides on its own autosave.
+With the clock running, a request could vanish and the held order waited for a save that never came.
+
+Player and AI orders reach one submission function as command objects.
+The game queues them and executes them about half a second later on the main thread.
+Saving when an order arrives, without holding it, would race with the order.
+The plugin holds the order, writes the save in the next frame and submits the order again.
+Later player orders wait behind it. The clock and orders of other countries continue.
+
+| Item in 1.20.2.1 | Relative address |
+| --- | --- |
+| Command submission `(session, command, is_ai)` | `0x22ce230` |
+| Per-frame function | `0xe41430` |
+| Creation of one war relation | `0xd86860` |
+| Save function `(application, description, 0)`, returns success | `0xe14ef0` |
+| Constructor and destructor of a save description, file name at `+0x20`, cloud flag at `+0x55` | `0xc18960`, `0xc18a40` |
+| Pointer to the in-game interface, virtual getters for the session at `+0x88` and the application at `+0x378` | `0x33ee488` |
+| Pointer to the game state, player tag at `+0x520` or `+0x524`, date in hours at `+0x468`, Ironman bit at `+0xc0` | `0x33ee030` |
+| Native autosave request byte in the interface, not used | `+0x690` |
+
+Commands are recognized by their virtual tables, listed in `src/game.hpp`.
+A diplomatic command points to its action at `+0x28`, with the recipient tag at `+0x1c` of the action.
+Division counts are at `+0x30` for assigning to an order and `+0x38` for moving between armies and drawing a front.
+Focuses, events and calls to arms start a war without a declaration command,
+so the plugin watches new war relations and saves after them.
+Deleting an order also occurs without player input and is no trigger.
+
+The plugin identifies the build by the SHA-256 of the whole executable.
+It follows two lines in `game.log`.
+Starting or loading a campaign from the main menu writes `Launching SINGLEPLAYER-game` or `Launching MULTIPLAYER-game`.
+Leaving a campaign for the main menu writes `Resetting gamestate`.
+Loading another save during a campaign writes neither. The multiplayer line was found by disassembly and not observed in game.
+The log can lag, so the plugin also checks the session's server object before every save.
+It must be a `CDummyServer` (virtual table `0x2bd9e90`).
+The game itself recognizes multiplayer by a `CNetworkServer` or `CProxyServer` there.
+
+The release ZIP ran on 1.20.2.1 under Proton Experimental with the input method and the accelerator,
+native autosaves set to never and an existing `autosave.hoi4` in the folder.
+The war column lists German wars found in the recovered file.
+The first run used `checkpoint_days = 2`.
+
+| Action as Germany | Save | Date and wars in the file |
+| --- | --- | --- |
+| Run the clock from January 1, 12:00 | Three checkpoints | January 3, 5 and 7 at 12:00, none |
+| Declare war on Denmark | `Before-War` | January 7, 20:00, none |
+| An event declares war on Luxembourg within 60 seconds | None | |
+| Load January 3 from history | None | |
+| An event declares war on Luxembourg | `After-War` | January 3, 12:00, Luxembourg |
+| AI countries declare war on Germany | `Before-War` | January 4, 02:00, Luxembourg only |
+| Replay January 5 | Checkpoint | January 5, 12:00, Luxembourg and the attackers. The first January 5 version remained in history |
+
+The second run turned off checkpoints and the `declare` and `justify` triggers.
+
+| Action as Germany | Save | Date and wars in the file |
+| --- | --- | --- |
+| Justify against the Netherlands | None, justification started | |
+| Declare war on Denmark | None, war started | |
+| An event declares war on Luxembourg after 60 seconds | `After-War` | January 1, 12:00, Denmark and Luxembourg |
+| Run the clock to January 8 | None | |
+
+A third run with `checkpoint_days = 1` and all events on saved `Before-Goal` for a justification,
+then checkpoints on the next three days.
+Returning to the main menu logged `Campaign saves off`.
+
+The SHA-256 of `autosave.hoi4` did not change in any run.
+A test mod supplied the event and the war goals and strategies that made the AI attack.
+
+An earlier build held orders the same way but requested the native autosave.
+With it, a new theater, armies of 9 and 17 divisions and a completed focus behaved as documented.
+These cases were not repeated with the direct save.
+Ironman, multiplayer, a failed save and leaving a campaign while an order waits are covered by synthetic tests only.
 
 ## Unit assignments
 

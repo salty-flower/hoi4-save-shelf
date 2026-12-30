@@ -337,10 +337,29 @@ inline fs::path module_dir(HMODULE mod) {
     check(n && n < 32768, "module path unavailable");
     return fs::path(buf).parent_path();
 }
-struct Settings {
-#define SHELF_OPTION(type, name, initial) type name = initial;
+// A list option names any of its choices. The empty list is the default.
+template <class Names> struct Choices : Names {
+    unsigned bits = 0;
+    bool has(typename Names::Choice choice) const { return bits >> choice & 1; }
+    bool any() const { return bits; }
+    void add(typename Names::Choice choice) { bits |= 1u << choice; }
+};
+#define SHELF_OPTION(type, name, initial)
+#define SHELF_CHOICES(type, name, ...)                                                                 \
+    struct type##Names {                                                                               \
+        enum Choice { __VA_ARGS__ };                                                                   \
+        static constexpr std::string_view names = #__VA_ARGS__;                                        \
+    };                                                                                                 \
+    using type = Choices<type##Names>;
 #include "settings.def"
 #undef SHELF_OPTION
+#undef SHELF_CHOICES
+struct Settings {
+#define SHELF_OPTION(type, name, initial) type name = initial;
+#define SHELF_CHOICES(type, name, ...) type name;
+#include "settings.def"
+#undef SHELF_OPTION
+#undef SHELF_CHOICES
 };
 Settings settings(const fs::path &plugins);
 } // namespace shelf

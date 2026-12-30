@@ -105,6 +105,27 @@ void history_tests(const fs::path &root) {
     auto retry = h.append(before_write, true);
     check(retry && retry->decode(0) == data('e'), "previously failed slot could not be rescued");
 
+    // Two overwrites within one second differ only below the whole second.
+    auto quick = saves / "quick.hoi4";
+    auto set_time = [&](u64 value) {
+        FILETIME time{DWORD(value), DWORD(value >> 32)};
+        Handle f(CreateFileW(quick.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, 0, nullptr));
+        check(SetFileTime(f.h, nullptr, nullptr, &time), "fixture time");
+    };
+    constexpr u64 second = 10000000, base_time = 13400000000ULL * second;
+    auto recorded = [&](const Bytes &bytes) {
+        return std::any_of(versions.begin(), versions.end(),
+                           [&](const Entry &a) { return fs::exists(a->path) && a->decode(0) == bytes; });
+    };
+    put(quick, data('1'));
+    set_time(base_time);
+    h.scan(1, capture);
+    put(quick, data('2'));
+    set_time(base_time + second / 2);
+    h.scan(1, capture);
+    check(recorded(data('1')) && recorded(data('2')),
+          "missed an overwrite within one second");
+
     // Independent opt-ins.
     for (auto [name, text] : {std::pair{"cfg-history", "[shelf]\nhistory = true\n"},
                               std::pair{"cfg-stream", "[shelf]\nstream_capture = true\n"}}) {

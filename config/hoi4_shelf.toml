@@ -8,6 +8,18 @@ keep_manual = 30
 history = false
 # Experimental: reuse bytes streamed across threads, up to 256 MiB per save. Needs history. 实验性：利用跨线程写入流，需先开启历史。
 stream_capture = false
+# Save every checkpoint_days in-game days, independent of the game's autosave. Needs history. 按游戏内天数定时存档，不依赖原版自动保存，需开启历史。
+checkpoints = false
+checkpoint_days = 30
+# Save when any of these happens. An empty list turns this off. Needs history. 列出的事件发生时存档，留空即关闭，需开启历史。
+#   "declare"      before you declare or join a war 你宣战或参战之前
+#   "attacked"     before another country declares war on you 别国向你宣战之前
+#   "war_started"  after a focus, an event or an ally brings you into a war 国策、事件或盟友把你拖入战争之后
+#   "justify"      before you justify a war goal 你正当化战争目标之前
+#   "reorganize"   before one order moves this many divisions or more 一次调动达到下面的师数之前
+#   "theater"      before you move an army between theaters or disband one 跨战区调动或解散战区之前
+save_triggers = []
+reorganize_divisions = 10
 # The first three labels need the optional Event Markers mod. 前三项需启用事件标记模组。
 mark_war = true
 mark_peace = true

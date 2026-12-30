@@ -8,6 +8,9 @@ Loading a save reads only the blocks the game requests.
 
 Enable [optional history](docs/installation.md#optional-save-history) to revisit overwritten manual saves and rotated autosaves.
 Event labels identify nearby saves in the normal load menu.
+[Independent checkpoints](docs/installation.md#independent-checkpoints) can save on a schedule without the game's own autosave.
+[Event saves](docs/installation.md#event-saves) save around wars, war goal justifications and large reorganizations.
+Set the interval and list the events in `plugins/hoi4_shelf.toml`.
 History occupies additional disk space until you delete versions.
 
 **Preview — make an independent backup first.**
