@@ -27,7 +27,7 @@ runCommand "hoi4-save-shelf-release-${version}"
     cp -r ${binaries}/{licenses,plugins} payload/
     chmod -R u+w payload
     cp -r ${binaries}/tests "$out/"
-    cp ${./config/hoi4_shelf.ini} payload/plugins/hoi4_shelf.ini
+    cp ${./config/hoi4_shelf.toml} payload/plugins/hoi4_shelf.toml
     unzip -p ${loader} version.dll > payload/optional-loader/version.dll
     unzip -p ${loader} LICENSE > payload/licenses/loader.txt
     echo '68387a178e35b864e07dd37cb829927716f74e5e9dc3f3df349fe61598670c35  payload/optional-loader/version.dll' | sha256sum -c -

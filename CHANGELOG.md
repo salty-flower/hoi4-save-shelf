@@ -1,5 +1,8 @@
 ## v0.2.1 · Preview / 预览版
 
+Configure automatic compression and manual retention in plugins/hoi4_shelf.toml.
+Autosaves are protected separately. Existing INI files work when TOML is absent.
+
 Fast restarts now interrupt compression between saves.
 If the helper cannot start, the plugin retries briefly and logs a deferral.
 The next successful clean exit rechecks unfinished saves automatically.
@@ -8,6 +11,9 @@ The plugin retries individual mounts and recognizes abandoned temporary saves.
 The worker locks across Wine prefixes and clears its own unfinished files inside Save Shelf.
 Wait for the worker to exit before restoring.
 Back up before enabling automatic compression.
+
+新增 plugins/hoi4_shelf.toml，可配置自动归档和手动档保留数。
+自动档独立保护，没有 TOML 时仍读取旧版 INI。
 
 快速重启会在文件之间停止压缩，恢复时会报告同名和大小写冲突。
 后台程序启动失败时，插件会短暂重试并记录延期，下次后台程序正常运行且游戏正常退出时自动补做。

@@ -1,0 +1,2 @@
+SHELF_OPTION(bool, archive, false)
+SHELF_OPTION(size_t, keep_manual, 30)

@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: shelf-config-coverage
+        name: Check TOML defaults and bilingual configuration tables
+        language: system
+        entry: nix-instantiate --eval --strict config/check.nix
+        pass_filenames: false
+        always_run: true

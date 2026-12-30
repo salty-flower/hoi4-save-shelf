@@ -65,7 +65,7 @@ void catch_up(const fs::path &root) {
         return available(folder);
     };
     Catalog entries;
-    compact(saves, dir, entries, keep, interrupt);
+    compact(saves, dir, entries, Settings{}.keep_manual, interrupt);
     check(entries.size() == 1 && !fs::exists(file(0)) && fs::exists(file(1)), "restart boundary");
     entries.clear();
     // No worker in the overlapping session. A queued file becomes the newest save.
@@ -83,7 +83,40 @@ void catch_up(const fs::path &root) {
         check(all(file(i)) == data(i == 1 ? 99 : i), "catch-up content mismatch");
     std::cout << "PASS interrupted batch, missed session, catch-up, newest 30 and full restore\n";
 }
+void configuration(const fs::path &root) {
+    auto dir = shelf_dir(root), saves = dir.parent_path();
+    fs::create_directories(dir);
+    auto toml = root / "hoi4_shelf.toml";
+    check(!settings(root).archive && settings(root).keep_manual == 30, "defaults");
+    std::ofstream(root / "hoi4_shelf.ini") << "[shelf]\narchive=1\n";
+    check(settings(root).archive, "legacy INI");
+    for (auto bad : {"archive = false", "archive = 1", "archive = true\nkeep_manual = 0",
+                     "archive = true\nkeep_manual = -1", "archive = true\nkeep_manual = 1.5",
+                     "archive = true\nkeep_manaul = 2", "archive = true\narchive = true",
+                     "archive = true\n[extra]", "archive = true\nkeep_manual = "}) {
+        std::ofstream(toml) << "[shelf]\n" << bad << "\n";
+        check(!settings(root).archive, "invalid or disabled TOML fell back to INI");
+    }
+    std::ofstream(toml) << "[shelf]\narchive = true\nkeep_manual = 1 # manual only\n";
+    auto sample = Bytes(16384, 'x');
+    std::string magic = "HOI4txt";
+    std::copy(magic.begin(), magic.end(), sample.begin());
+    auto old = fs::file_time_type::clock::now() - std::chrono::hours(48);
+    for (auto name : {"autosave", "AUTOSAVE_1", "autosave_6", "autosave_123", "oldautosave", "olderautosave"}) {
+        auto path = saves / (std::string(name) + ".hoi4");
+        put(path, sample);
+        fs::last_write_time(path, old);
+    }
+    put(saves / "autosave_notes.hoi4", sample);
+    fs::last_write_time(saves / "autosave_notes.hoi4", old + std::chrono::hours(1));
+    put(saves / "new.hoi4", sample);
+    run(root, root);
+    check(catalog(dir).size() == 1 && !fs::exists(saves / "autosave_notes.hoi4") &&
+              fs::exists(saves / "new.hoi4"), "manual retention or autosave rotation");
+    std::cout << "PASS TOML precedence, invalid config, legacy INI, protected autosaves + one manual\n";
+}
 void tests(const fs::path &root) {
+    configuration(root / "config");
     launch_tests(root / "launch");
     catch_up(root / "restart");
     auto saves = root / "save games", dir = shelf_dir(root);

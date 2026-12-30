@@ -4,6 +4,7 @@ The release ZIP carries these notices under `licenses/`.
 
 * [MinHook 1.3.4](https://github.com/TsudaKageyu/minhook/tree/v1.3.4) including HDE64, BSD terms in `minhook.txt`.
 * [Zstandard](https://github.com/facebook/zstd), BSD terms in `zstd.txt`.
+* [toml++](https://github.com/marzer/tomlplusplus), MIT terms in `tomlplusplus.txt`.
 * [mcfgthread](https://github.com/lhmouse/mcfgthread), see `mcfgthread/LICENSE.md` and its accompanying license texts.
 * [HOI4 Performance Accelerator v1.2.5](https://github.com/nsYW/HOI4-Perf-Accelerator/releases/tag/v1.2.5), MIT in `loader.txt`.
   Only the unmodified optional version.dll from the win64 ZIP is redistributed.

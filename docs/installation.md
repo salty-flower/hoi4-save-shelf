@@ -30,22 +30,43 @@ Custom user directories are unsupported.
    Extract the win64 release ZIP to a temporary folder.
    A Workshop subscription or playset entry alone cannot install the plugin.
 2. Merge the extracted `plugins` directory into the game folder.
-   Check for `plugins/hoi4_shelf.dll`, `plugins/hoi4_shelf_worker.exe` and `plugins/hoi4_shelf.ini` in the game folder.
+   Check for `plugins/hoi4_shelf.dll`, `plugins/hoi4_shelf_worker.exe` and `plugins/hoi4_shelf.toml` in the game folder.
    Avoid a nested `plugins/plugins` folder.
 3. If you already use a compatible loader, keep it.
    Otherwise copy only `optional-loader/version.dll` beside `hoi4.exe`.
    Never overwrite another loader or change Windows system files.
    The performance accelerator itself is optional.
-4. Leave `archive=0` for the first launch.
+4. Leave `archive = false` for the first launch.
    Reach the main menu and look in `save games/Save Shelf/shelf.log` for a new `Ready` or `Mounted` line.
    Quit normally.
-5. To opt in, set `archive=1` under `[shelf]` in the INI.
+5. To opt in, set `archive = true` under `[shelf]` in the TOML file.
    For uninterrupted compression, let `hoi4_shelf_worker.exe` finish before relaunching.
-   With more than 30 supported saves, check for `Full` or `Delta` log entries and load an older save from the normal local list.
+   With more manual saves than your retention setting, check for `Full` or `Delta` log entries and load an older save from the normal local list.
+
+## Configuration
+
+Edit `plugins/hoi4_shelf.toml` while the game and worker are closed.
+Keep both options under `[shelf]`.
+
+<!-- shelf-options -->
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `archive` | `false` | Set to `true` to compress eligible old local saves after a clean exit and remove verified originals. Set to `false` to stop automatic compression while retaining access to archived saves. |
+| `keep_manual` | `30` | Positive integer. Keep this many of the newest manual saves by modification time across all campaigns, in addition to every recognized autosave. |
+<!-- shelf-options -->
+
+With seven autosaves and `keep_manual = 1`, all seven and the latest manual save stay uncompressed.
+Save Shelf excludes `autosave.hoi4`, numbered variants such as `autosave_6.hoi4`, `oldautosave.hoi4` and `olderautosave.hoi4`.
+Reserved names also protect manually named files.
+The game controls rotation.
+Increasing the setting does not unpack existing archives.
+Restore any previously archived autosaves before relying on rotation.
+
+TOML takes precedence over the old `hoi4_shelf.ini`.
+Without TOML, the old `[shelf]` setting `archive=1` still works with the default manual count.
+Invalid TOML, unknown keys and invalid values disable automatic compression and are logged in `plugins/shelf.log`.
 
 ## Use and troubleshooting
-
-The newest 30 local saves by modification time stay on disk as ordinary files.
 Older saves are grouped by campaign in batches of ten.
 The worker keeps unsupported files and originals that would not shrink.
 Reading uses 1 MiB blocks without a temporary uncompressed save.
@@ -56,8 +77,8 @@ Recovery needs the original sizes plus at least 64 MiB of headroom.
 If you restart while compression is running, unfinished saves stay in their original files.
 On Proton the new session may be unable to start the worker.
 After limited retries the plugin logs `Worker deferred`.
-Keep `archive=1` and let the old worker finish.
-The next session with a working helper rescans the folder on clean exit and keeps the newest 30 at that time.
+Keep `archive = true` and let the old worker finish.
+The next session with a working helper rescans the folder on clean exit and uses the current retention setting.
 You do not need to save again.
 If deferral repeats on a fresh launch, check both logs and confirm the worker EXE is installed.
 
@@ -72,7 +93,7 @@ If deletion fails, keep the archives and check the log before trying again.
 
 ## Recover and uninstall
 
-Set `archive=0` and close the game before recovery.
+Set `archive = false` and close the game before recovery.
 Wait for the previous worker to exit, including in other Wine prefixes.
 Existing files must match content and timestamp.
 Different or ambiguous names (including case collisions) cause incomplete recovery.
@@ -107,7 +128,7 @@ Exit code 1 means failure or partial recovery.
 Inspect both logs, check for conflicts, and verify the recovered files in game.
 
 Before uninstalling, switching to native Linux or replacing a Proton prefix, restore all and verify the copies.
-For upgrades replace only the Shelf DLL and EXE, preserving your INI.
-To uninstall remove those two files, the Shelf INI and any request file.
+For upgrades replace only the Shelf DLL and EXE, preserving your TOML or legacy INI.
+To uninstall remove those two files, the Shelf TOML and any legacy INI and any request file.
 Keep shared loaders, other plugins and the archive backup.
 Unsubscribing does not remove manually installed files.

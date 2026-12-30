@@ -125,12 +125,24 @@ void restore(const Entry &a, const fs::path &saves, SpaceProbe space = available
     check(out && sum == a->h.checksum, "restore failed");
     tmp.commit(dest, &a->h.time);
 }
+// Slot count can be overridden at launch. Protect existing rotation files
+// even when many more recent manual saves would push them out of the window.
+bool autosave(std::wstring stem) {
+    for (auto &ch : stem)
+        if (ch >= L'A' && ch <= L'Z')
+            ch += L'a' - L'A';
+    if (stem == L"autosave" || stem == L"oldautosave" || stem == L"olderautosave")
+        return true;
+    constexpr std::wstring_view prefix = L"autosave_";
+    return stem.starts_with(prefix) && stem.size() > prefix.size() &&
+           stem.find_first_not_of(L"0123456789", prefix.size()) == stem.npos;
+}
 void compact(const fs::path &saves, const fs::path &dir, Catalog &c, size_t retain,
              SpaceProbe space = available) {
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
     for (auto &e : fs::directory_iterator(saves)) {
         if (e.path().extension() == ".hoi4" && !e.path().filename().wstring().ends_with(L"_temp.hoi4") &&
-            fs::is_regular_file(e.symlink_status()))
+            !autosave(e.path().stem().wstring()) && fs::is_regular_file(e.symlink_status()))
             files.emplace_back(e.last_write_time(), e.path());
     }
     if (files.size() <= retain)
@@ -355,8 +367,10 @@ void run(const fs::path &root, const fs::path &plugins) {
         recover(entries, saves, name, incomplete);
         return;
     }
-    if (!incomplete && enabled(plugins)) {
-        compact(saves, dir, entries, keep);
+    if (!incomplete) {
+        auto config = settings(plugins);
+        if (config.archive)
+            compact(saves, dir, entries, config.keep_manual);
     }
 }
 } // namespace
