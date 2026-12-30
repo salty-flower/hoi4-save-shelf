@@ -1,0 +1,19 @@
+[b]需要一次性手动安装，单纯订阅不会生效。[/b]
+[b]One-time manual installation required. Subscribing alone is insufficient.[/b]
+
+保留最新 30 个本地存档，在原版读档列表直接读取压缩存档。
+预览版适用于 Windows x64 版游戏，已在 Proton Experimental 下验证 HOI4 1.20.2.1。
+原生 Windows 游戏待实测，Linux 原生版无法读取归档。
+
+先备份整个存档目录，关闭游戏。
+在 Steam 库的 steamapps/workshop/content/394360 下找到本条目的 ZIP。
+单独解压，把 plugins 合并到 hoi4.exe 所在目录。
+保留已有的兼容 version.dll，或将 optional-loader/version.dll 复制到 hoi4.exe 旁。
+Proton 启动选项填写 WINEDLLOVERRIDES="version=n,b" %command%
+阅读 INSTALL.zh-CN.md 后再设置 archive=1。校验成功会移除原件。
+关闭压缩后在游戏里删除存档仍然有效。
+升级时保留 INI，手动替换本插件的 DLL 和 EXE。
+卸载前先恢复全部存档。取消订阅不会移除已复制的文件。
+
+源码与离线恢复指南
+https://github.com/salty-flower/hoi4-save-shelf

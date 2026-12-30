@@ -1,0 +1,313 @@
+#include "shelf.hpp"
+#include <mutex>
+#include <shlobj.h>
+#ifndef SHELF_TEST
+#include <MinHook.h>
+#endif
+using namespace shelf;
+namespace {
+using i64 = int64_t;
+struct Io {
+    u32 version = 0;
+    void *opaque = nullptr;
+    i64 (*read)(Io *, void *, u64);
+    i64 (*write)(Io *, const void *, u64);
+    int (*seek)(Io *, u64);
+    i64 (*tell)(Io *);
+    i64 (*length)(Io *);
+    Io *(*duplicate)(Io *);
+    int (*flush)(Io *);
+    void (*destroy)(Io *);
+};
+
+// A single stored ZIP entry. Only its directory and headers exist uncompressed.
+// PhysFS handles enumeration and relative seeks in the original .hoi4 payload.
+struct View {
+    Entry a;
+    Bytes front, back;
+    u64 size;
+    explicit View(Entry entry) : a(std::move(entry)) {
+        const auto &h = a->h;
+        auto n = std::strlen(h.name);
+        WORD date = 33, time = 0;
+        FILETIME local{};
+        if (FileTimeToLocalFileTime(&h.time, &local))
+            FileTimeToDosDateTime(&local, &date, &time);
+        auto put = [](Bytes &b, u32 v, int len = 2) {
+            for (int i = 0; i < len; i++)
+                b.push_back((v >> (8 * i)) & 255);
+        };
+        for (auto b : {&front, &back}) {
+            bool central = b == &back;
+            put(*b, central ? 0x02014b50 : 0x04034b50, 4);
+            if (central)
+                put(*b, 20);
+            put(*b, 20);
+            put(*b, 0x800);
+            put(*b, 0);
+            put(*b, time);
+            put(*b, date);
+            put(*b, h.checksum, 4);
+            put(*b, h.size, 4);
+            put(*b, h.size, 4);
+            put(*b, n);
+            put(*b, 0);
+            if (central)
+                b->resize(b->size() + 14);
+            b->insert(b->end(), h.name, h.name + n);
+        }
+        auto central = back.size();
+        put(back, 0x06054b50, 4);
+        put(back, 0, 4);
+        put(back, 1);
+        put(back, 1);
+        put(back, central, 4);
+        put(back, front.size() + h.size, 4);
+        put(back, 0);
+        size = front.size() + h.size + back.size();
+    }
+};
+struct Stream : Io {
+    std::shared_ptr<View> view;
+    u64 pos = 0;
+    size_t current = SIZE_MAX;
+    Bytes bytes;
+    explicit Stream(std::shared_ptr<View> data) : view(std::move(data)) {
+        read = [](Io *obj, void *dest, u64 n) -> i64 {
+            try {
+                auto &s = *static_cast<Stream *>(obj);
+                auto &v = *s.view;
+                n = std::min(n, v.size - s.pos);
+                u64 got = 0;
+                while (got < n) {
+                    const Bytes *src;
+                    size_t offset;
+                    if (s.pos < v.front.size()) {
+                        src = &v.front;
+                        offset = s.pos;
+                    } else if (s.pos >= v.front.size() + v.a->h.size) {
+                        src = &v.back;
+                        offset = s.pos - v.front.size() - v.a->h.size;
+                    } else {
+                        auto p = s.pos - v.front.size();
+                        size_t index = p / chunk;
+                        if (index != s.current) {
+                            s.bytes = v.a->decode(index);
+                            s.current = index;
+                        }
+                        src = &s.bytes;
+                        offset = p % chunk;
+                    }
+                    auto take = std::min<u64>(src->size() - offset, n - got);
+                    memcpy(static_cast<char *>(dest) + got, src->data() + offset, take);
+                    s.pos += take;
+                    got += take;
+                }
+                return got;
+            } catch (...) {
+                return -1;
+            }
+        };
+        write = [](Io *, const void *, u64) -> i64 { return -1; };
+        seek = [](Io *obj, u64 p) {
+            auto s = static_cast<Stream *>(obj);
+            if (p > s->view->size)
+                return 0;
+            s->pos = p;
+            return 1;
+        };
+        tell = [](Io *o) -> i64 { return static_cast<Stream *>(o)->pos; };
+        length = [](Io *o) -> i64 { return static_cast<Stream *>(o)->view->size; };
+        duplicate = [](Io *o) -> Io * {
+            auto s = static_cast<Stream *>(o);
+            auto x = new (std::nothrow) Stream(s->view);
+            if (x)
+                x->pos = s->pos;
+            return x;
+        };
+        flush = [](Io *) { return 1; };
+        destroy = [](Io *o) { delete static_cast<Stream *>(o); };
+    }
+};
+// A save name can be reused. Hide only the immutable archive IDs visible
+// under that name in this session, never a future save with the same name.
+Entry local_entry(const Catalog &entries, std::string_view path) {
+    if (!path.starts_with("save games/") && !path.starts_with("save games\\"))
+        return {};
+    path.remove_prefix(11);
+    if (path.empty() || path.find_first_of("/\\") != path.npos)
+        return {};
+    for (auto &[_, a] : entries)
+        if (!a->hidden && path == a->h.name)
+            return a;
+    return {};
+}
+std::string mount_name(const Entry &a) { return "shelf-" + utf8(a->path.stem()) + ".zip"; }
+#ifndef SHELF_TEST
+struct Session {
+    Catalog entries;
+    fs::path dir;
+    std::mutex mutex;
+    int (*unmount)(const char *) = nullptr;
+    int (*remove)(const char *) = nullptr;
+};
+Session session;
+int delete_save(const char *path) noexcept {
+    // Preserve the game's own deletion and the accelerator's save-spool barrier.
+    auto result = session.remove(path);
+    if (!path)
+        return result;
+    try {
+        std::lock_guard guard(session.mutex);
+        auto a = local_entry(session.entries, path);
+        if (!a)
+            return result;
+        auto physical =
+            session.dir.parent_path() / fs::path(reinterpret_cast<const char8_t *>(a->h.name));
+        if (fs::exists(physical))
+            return result;
+        // HOI4 also deletes the destination just before moving a completed
+        // _temp.hoi4 over it. Leave the archive intact until the rename succeeds.
+        auto temp = physical.parent_path() / (physical.stem().wstring() + L"_temp.hoi4");
+        if (fs::exists(temp)) {
+            a->stage(temp);
+            log(session.dir, "Awaiting replacement " + std::string(a->h.name));
+            return 1;
+        }
+        a->hide();
+        auto name = mount_name(a);
+        const bool detached = session.unmount(name.c_str());
+        log(session.dir, (detached ? "Deleted " : "Pending unmount ") + std::string(a->h.name));
+        return detached ? 1 : result;
+    } catch (const std::exception &e) {
+        try {
+            log(session.dir, std::string("Could not record deletion: ") + e.what());
+        } catch (...) {
+        }
+        return result;
+    }
+}
+void enable_delete(HMODULE game) {
+    session.unmount = (int (*)(const char *))GetProcAddress(game, "?PHYSFS_unmount@@YAHPEBD@Z");
+    auto remove = GetProcAddress(game, "?PHYSFS_delete@@YAHPEBD@Z");
+    check(session.unmount && remove, "unsupported PhysFS deletion");
+    check(MH_Initialize() == MH_OK, "cannot initialize save deletion");
+    check(MH_CreateHook(reinterpret_cast<void *>(remove), reinterpret_cast<void *>(delete_save),
+                        reinterpret_cast<void **>(&session.remove)) == MH_OK &&
+              MH_EnableHook(reinterpret_cast<void *>(remove)) == MH_OK,
+          "cannot enable native save deletion");
+}
+void worker(const fs::path &plugins) {
+    auto exe = plugins / L"hoi4_shelf_worker.exe";
+    auto command = L"\"" + exe.wstring() + L"\" " + std::to_wstring(GetCurrentProcessId());
+    STARTUPINFOW info{};
+    info.cb = sizeof(info);
+    PROCESS_INFORMATION child{};
+    check(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
+                         CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, plugins.c_str(), &info,
+                         &child),
+          "cannot start archive worker");
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+}
+DWORD WINAPI start(void *module) {
+    try {
+        const auto plugins = module_dir(static_cast<HMODULE>(module));
+        auto m = GetModuleHandleW(nullptr);
+        auto init = (int (*)())GetProcAddress(m, "?PHYSFS_isInit@@YAHXZ");
+        auto path = (const char *(*)())GetProcAddress(m, "?PHYSFS_getWriteDir@@YAPEBDXZ");
+        auto point =
+            (const char *(*)(const char *))GetProcAddress(m, "?PHYSFS_getMountPoint@@YAPEBDPEBD@Z");
+        auto mount = (int (*)(Io *, const char *, const char *, int))GetProcAddress(
+            m, "?PHYSFS_mountIo@@YAHPEAUPHYSFS_Io@@PEBD1H@Z");
+        check(init && path && point && mount, "unsupported PhysFS exports");
+        // The game rebuilds its search path during startup. Recheck the mount names
+        // until startup settles, leaving the real save directory first in priority.
+        for (int i = 0; i < 120 && (!init() || !path()); ++i)
+            Sleep(500);
+        check(init() && path(), "PhysFS did not initialize");
+        auto root = fs::path(reinterpret_cast<const char8_t *>(path()));
+        auto dir = shelf_dir(root);
+        PWSTR doc = nullptr;
+        check(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &doc)),
+              "Documents unavailable");
+        auto standard = fs::path(doc) / L"Paradox Interactive/Hearts of Iron IV";
+        CoTaskMemFree(doc);
+        check(fs::equivalent(root, standard), "custom user directory not supported");
+        fs::create_directories(dir);
+        HANDLE guard = CreateFileW((dir / L"worker.lock").c_str(), GENERIC_WRITE, 0, nullptr,
+                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(guard != INVALID_HANDLE_VALUE, "another session or archive operation is active");
+        // Keep the session lock until process exit. The worker waits on our process.
+        bool incomplete = false;
+        session.dir = dir;
+        auto &entries = session.entries;
+        entries = catalog(dir, &incomplete);
+        if (entries.empty() && !fs::exists(plugins / request_name) && !enabled(plugins)) {
+            log(dir, "Ready. Automatic archiving disabled.");
+            return 0;
+        }
+        auto install = [&] {
+            std::lock_guard lock(session.mutex);
+            if (!init() || !path())
+                return false;
+            for (auto &[id, a] : entries) {
+                auto zip = mount_name(a);
+                if (a->hidden) {
+                    if (session.unmount && point(zip.c_str()))
+                        session.unmount(zip.c_str());
+                    continue;
+                }
+                if (point(zip.c_str()))
+                    continue;
+                auto io = std::make_unique<Stream>(std::make_shared<View>(a));
+                check(mount(io.get(), zip.c_str(), "save games", 1) != 0, "PhysFS mount failed");
+                io.release();
+            }
+            return true;
+        };
+        check(install(), "mount initialization failed");
+        auto visible = std::count_if(entries.begin(), entries.end(),
+                                     [](const auto &item) { return !item.second->hidden; });
+        log(dir, "Mounted " + std::to_string(visible) + " saves");
+        if (!entries.empty() || (!incomplete && enabled(plugins)) || fs::exists(plugins / request_name))
+            worker(plugins);
+        if (visible)
+            for (int elapsed = 1; elapsed <= 120; ++elapsed) {
+                Sleep(1000);
+                // Chain after startup plugins (in particular the asynchronous save spool).
+                if (elapsed == 15) {
+                    try {
+                        enable_delete(m);
+                    } catch (const std::exception &e) {
+                        log(dir, e.what());
+                    }
+                }
+                install();
+            }
+    } catch (const std::exception &e) {
+        try {
+            log(module_dir(static_cast<HMODULE>(module)), e.what());
+        } catch (...) {
+        }
+    }
+    return 0;
+}
+#endif
+} // namespace
+#ifndef SHELF_TEST
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        wchar_t exe[32768]{};
+        if (GetModuleFileNameW(nullptr, exe, 32768)) {
+            auto slash = wcsrchr(exe, L'\\');
+            if (slash && !_wcsicmp(slash + 1, L"hoi4.exe")) {
+                auto thread = CreateThread(nullptr, 0, start, module, 0, nullptr);
+                if (thread)
+                    CloseHandle(thread);
+            }
+        }
+    }
+    return TRUE;
+}
+#endif

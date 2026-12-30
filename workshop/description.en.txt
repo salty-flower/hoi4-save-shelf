@@ -1,0 +1,19 @@
+[b]One-time manual installation required. Subscribing alone is insufficient.[/b]
+[b]需要一次性手动安装，单纯订阅不会生效。[/b]
+
+Keep the latest 30 local saves and load compressed campaigns through the normal menu.
+Preview for the Windows x64 game. Tested on HOI4 1.20.2.1 under Proton Experimental.
+Native Windows gameplay is unverified. Native Linux cannot read archives.
+
+Back up the whole save folder. Close HOI4.
+Find this item's ZIP under steamapps/workshop/content/394360 in your Steam library.
+Extract it separately. Merge plugins into the folder containing hoi4.exe.
+Keep your existing compatible version.dll or copy optional-loader/version.dll beside hoi4.exe.
+On Proton set WINEDLLOVERRIDES="version=n,b" %command%
+Check INSTALL.md before setting archive=1. Verified originals will be removed.
+Deletion in game remains active with compression disabled.
+For updates preserve the INI and replace both Shelf binaries manually.
+Restore all saves before uninstalling. Unsubscribing leaves installed files in place.
+
+Source and offline recovery guide
+https://github.com/salty-flower/hoi4-save-shelf

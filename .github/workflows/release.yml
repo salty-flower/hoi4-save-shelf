@@ -1,0 +1,77 @@
+name: Build and test
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
+      - name: Cross-compile and check distribution
+        run: |
+          set -euo pipefail
+          nix build --no-update-lock-file
+          version=$(nix eval --raw .#default.version)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          cd result
+          (cd release && sha256sum -c SHA256SUMS)
+          zip="HOI4-Save-Shelf-v$version-win64.zip"
+          cmp "release/$zip" "workshop/$zip"
+          unzip -t "release/$zip"
+          unzip -p "release/$zip" plugins/hoi4_shelf.ini | grep -Fx archive=0
+          grep -Fx "version=\"$version\"" workshop/descriptor.mod
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: distribution
+          path: result/
+          if-no-files-found: error
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: distribution
+      - name: Test archive engine, offline recovery and optional loader
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tests/shelf-tests.exe
+          if ($LASTEXITCODE) { throw 'Archive tests failed' }
+          Expand-Archive -Path (Get-Item release/*.zip).FullName -DestinationPath smoke
+          Copy-Item tests/hoi4.exe smoke/
+          Set-Location smoke
+          Copy-Item optional-loader/version.dll .
+          ../tests/shelf-tests.exe --fixture
+          if ($LASTEXITCODE) { throw 'Fixture failed' }
+          ./plugins/hoi4_shelf_worker.exe --restore "$PWD\save games" '*' | Out-Null
+          if ($LASTEXITCODE -or (Get-Item 'save games/Test save.hoi4').Length -ne 1048576) { throw 'Restore failed' }
+          ./hoi4.exe
+          if ($LASTEXITCODE) { throw 'Loader failed' }
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: distribution
+      - name: Prepare pre-release for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease \
+            --title "HOI4 Save Shelf $GITHUB_REF_NAME" --notes-file CHANGELOG.md release/*

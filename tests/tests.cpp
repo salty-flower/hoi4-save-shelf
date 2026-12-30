@@ -1,0 +1,219 @@
+#define SHELF_TEST
+#include "archive.cpp"
+#include "plugin.cpp"
+#include <iostream>
+
+namespace {
+Bytes all(const fs::path &p) {
+    Bytes bytes(fs::file_size(p));
+    std::ifstream f(p, std::ios::binary);
+    read_exact(f, bytes.data(), bytes.size());
+    return bytes;
+}
+void put(const fs::path &p, const Bytes &bytes) {
+    std::ofstream f(p, std::ios::binary);
+    write_exact(f, bytes.data(), bytes.size());
+}
+void tests(const fs::path &root) {
+    auto saves = root / "save games", dir = shelf_dir(root);
+    fs::create_directories(saves);
+    fs::create_directory(dir);
+    auto game = guid();
+    auto seed = "HOI4txt\r\ngame_unique_id=\"" + game + "\"\r\n";
+    Bytes sample(chunk + 311);
+    std::copy(seed.begin(), seed.end(), sample.begin());
+    for (size_t i = 100; i < 450000; i++)
+        sample[i] = static_cast<unsigned char>(rand());
+    for (int i = 0; i < 42; i++) {
+        sample[92] = i;
+        auto path = saves / ("Local " + std::to_string(i) + ".hoi4");
+        put(path, sample);
+        fs::last_write_time(path, fs::file_time_type::clock::now() - std::chrono::hours(100 - i));
+    }
+    auto bin = std::string("HOI4bin\x80\x3b\x01\x00\x0f\x00\x24\x00", 15) + game;
+    check(campaign(Bytes(bin.begin(), bin.end())) == game, "binary campaign");
+    check(campaign(Bytes(40, 'x')).empty(), "unknown campaign");
+    check(!safe_name("../save.hoi4") && !safe_name("x:y.hoi4"), "unsafe name");
+    run(root, root);
+    check(catalog(dir).empty(), "archive enabled without opt-in");
+    auto no_space = [](const fs::path &) -> u64 { return 0; };
+    Catalog empty;
+    compact(saves, dir, empty, 30, no_space);
+    check(catalog(dir).empty() && fs::exists(saves / "Local 0.hoi4"), "low space removed original");
+    std::ofstream(root / "hoi4_shelf.ini") << "[shelf]\narchive=1\n";
+    run(root, root);
+    auto c = catalog(dir);
+    check(c.size() == 12, "retention");
+    for (int i = 0; i < 42; ++i)
+        check(fs::exists(saves / ("Local " + std::to_string(i) + ".hoi4")) == (i >= 12),
+              "retention order");
+    int deltas = 0;
+    auto first = c.begin()->second;
+    check(local_entry(c, "save games/" + std::string(first->h.name)) == first &&
+              local_entry(c, "save games\\" + std::string(first->h.name)) == first &&
+              !local_entry(c, "save games/../" + std::string(first->h.name)) &&
+              !local_entry(c, "other/" + std::string(first->h.name)) &&
+              !local_entry(c, "save games/unrelated.hoi4") &&
+              mount_name(first) == "shelf-" + c.begin()->first + ".zip",
+          "delete scope");
+    bool rejected = false;
+    try {
+        restore(first, saves, no_space);
+    } catch (const std::exception &) {
+        rejected = true;
+    }
+    check(rejected && !fs::exists(saves / first->h.name), "low space restore published a file");
+    std::ofstream(root / request_name) << first->h.name << "\n";
+    run(root, root);
+    check(fs::exists(saves / first->h.name), "named recovery failed");
+    check(catalog(dir).size() == 12, "restore changed archive");
+    for (auto &[id, a] : c) {
+        int index = std::stoi(std::string(a->h.name).substr(6));
+        sample[92] = index;
+        if (a->base) {
+            deltas++;
+            check(!a->base->base, "delta chain");
+            check(std::string(a->base->h.name) == "Local " + std::to_string(index / 10 * 10) + ".hoi4",
+                  "wrong group");
+        }
+        auto view = std::make_shared<View>(a);
+        Stream stream(view);
+        check(stream.seek(&stream, view->front.size()), "seek failed");
+        auto copy = std::unique_ptr<Io, void (*)(Io *)>(stream.duplicate(&stream), stream.destroy);
+        Bytes output(sample.size());
+        check(copy->read(copy.get(), output.data(), output.size()) == i64(output.size()) &&
+                  output == sample,
+              "virtual bytes");
+        check(stream.tell(&stream) == i64(view->front.size()), "shared cursor");
+        check(!stream.seek(&stream, view->size + 1), "bad seek");
+        restore(a, saves);
+        check(all(saves / a->h.name) == sample, "restore");
+    }
+    check(deltas > 0, "no delta produced");
+    fs::remove(saves / first->h.name);
+    offline(saves, first->h.name);
+    check(fs::exists(saves / first->h.name), "offline named restore");
+    fs::remove(saves / first->h.name);
+    offline(saves, "*");
+    check(fs::exists(saves / first->h.name) && catalog(dir).size() == 12, "offline restore all");
+    // A crash between deleting the old name and renaming the temp save
+    // must leave recovery possible. Exercise this on an independent catalog.
+    auto replacement_root = root / "overwrite";
+    auto rdir = shelf_dir(replacement_root);
+    fs::create_directories(rdir);
+    auto raw = rdir.parent_path() / "slot.hoi4";
+    auto temp = rdir.parent_path() / "slot_temp.hoi4";
+    put(raw, sample);
+    Catalog slots;
+    compact(rdir.parent_path(), rdir, slots, 0);
+    check(slots.size() == 1, "missing overwrite fixture");
+    auto slot = slots.begin()->second;
+    sample[93] ^= 1;
+    put(temp, sample);
+    slot->stage(temp);
+    run(replacement_root, replacement_root);
+    check(catalog(rdir).size() == 1 && !fs::exists(slot->pending()),
+          "interrupted overwrite lost the old save");
+    slot->stage(temp);
+    fs::copy_file(temp, raw);
+    fs::remove(temp);
+    run(replacement_root, replacement_root);
+    check(catalog(rdir).size() == 1 && !fs::exists(slot->pending()), "external copy retired an archive");
+    fs::rename(raw, temp);
+    slot->stage(temp);
+    fs::rename(temp, raw);
+    run(replacement_root, replacement_root);
+    check(all(raw) == sample && catalog(rdir).empty(), "committed replacement left a stale archive");
+    fs::remove(raw);
+    check(catalog(rdir).empty(), "deleted replacement resurrected an old save");
+    // Deleting a snapshot must leave its dependent saves readable across a restart.
+    Entry dependent;
+    for (auto &[_, a] : c)
+        if (a->base && a->base->h.ordinal == 0)
+            dependent = a;
+    check(bool(dependent), "missing dependent fixture");
+    auto base = dependent->base;
+    auto payload = dependent->decode(0);
+    base->hide();
+    fs::remove(saves / base->h.name);
+    std::ofstream(root / request_name) << "*\n";
+    run(root, root);
+    check(!fs::exists(saves / base->h.name), "restore-all resurrected deleted snapshot");
+    auto restarted = catalog(dir);
+    check(!local_entry(restarted, "save games/" + std::string(base->h.name)), "hidden entry exposed");
+    collect(restarted);
+    check(restarted.at(utf8(base->path.stem()))->hidden &&
+              restarted.at(utf8(dependent->path.stem()))->decode(0) == payload,
+          "dangling delta after snapshot deletion");
+    for (auto &[_, a] : restarted)
+        if (a->base && a->base->path == base->path)
+            a->hide();
+    {
+        Handle busy(CreateFileW(dependent->path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                OPEN_EXISTING, 0, nullptr));
+        collect(restarted);
+        check(fs::exists(base->path) && fs::exists(dependent->path), "failed unlink dropped base");
+    }
+    collect(restarted);
+    check(!fs::exists(base->path) && !fs::exists(base->marker()) && !fs::exists(dependent->path),
+          "unreferenced archive survived collection");
+    c = catalog(dir);
+    check(c.size() >= 2, "unrelated group collected");
+    auto last =
+        std::find_if(c.begin(), c.end(), [](const auto &pair) { return pair.second->h.ordinal == 11; });
+    check(last != c.end(), "unrelated delta collected");
+    auto entry = last->second;
+    put(saves / entry->h.name, Bytes(8, 'A'));
+    restore(entry, saves);
+    check(all(saves / entry->h.name) == Bytes(8, 'A'), "clobbered replacement");
+    fs::remove(saves / entry->h.name);
+    auto broken = all(entry->path);
+    broken.back() ^= 1;
+    put(entry->path, broken);
+    bool failed = false;
+    try {
+        restore(entry, saves);
+    } catch (const std::exception &) {
+        failed = true;
+    }
+    check(failed && !fs::exists(saves / entry->h.name), "published corrupt save");
+    failed = false;
+    try {
+        offline(saves, "*");
+    } catch (const std::exception &) {
+        failed = true;
+    }
+    check(failed && !fs::exists(saves / entry->h.name) && fs::exists(entry->path),
+          "offline recovery masked corruption");
+    fs::resize_file(entry->path, 4);
+    bool incomplete = false;
+    auto usable = catalog(dir, &incomplete);
+    check(incomplete && !usable.empty() && usable.size() < c.size(), "index failure not isolated");
+    std::cout
+        << "PASS retention, snapshots, " << deltas
+        << " direct deltas, virtual reads, restore, corruption, low space, delete, GC, replacement\n";
+}
+} // namespace
+int main(int argc, char **argv) {
+    auto root = fs::temp_directory_path() / guid();
+    try {
+        if (argc == 2 && std::string_view(argv[1]) == "--fixture") {
+            auto dir = shelf_dir(fs::current_path());
+            check(fs::create_directories(dir), "fixture directory already exists");
+            Bytes sample(chunk, 0);
+            std::string seed = "HOI4txt";
+            std::copy(seed.begin(), seed.end(), sample.begin());
+            put(dir.parent_path() / "Test save.hoi4", sample);
+            Catalog entries;
+            compact(dir.parent_path(), dir, entries, 0);
+            check(entries.size() == 1, "fixture creation failed");
+            return 0;
+        }
+        tests(root);
+        fs::remove_all(root);
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << " in " << root << "\n";
+        return 1;
+    }
+}

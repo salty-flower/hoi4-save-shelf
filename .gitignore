@@ -1,0 +1,9 @@
+/result
+/result-*
+*.log
+*.h4s
+*.hoi4
+*.dll
+*.exe
+*.zip
+*.vdf

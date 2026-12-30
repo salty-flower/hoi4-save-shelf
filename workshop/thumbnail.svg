@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+<defs>
+ <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M0 50V0H50" fill="none" stroke="#48615b" stroke-width="2"/></pattern>
+ <path id="folder" d="M0 0h93l20 23h218v144H0Z"/>
+</defs>
+<rect width="800" height="800" fill="#142b2b"/>
+<rect width="800" height="800" fill="url(#grid)"/>
+<rect x="30" y="30" width="740" height="740" fill="none" stroke="#decea0" stroke-width="4"/>
+<g font-family="DejaVu Sans" font-weight="bold" text-anchor="middle">
+<path d="M84 111H274M526 111H716" stroke="#e3aa52" stroke-width="6"/>
+<text x="400" y="133" font-size="64" fill="#e3aa52" letter-spacing="6">HOI4</text>
+<g stroke="#142b2b" stroke-width="10" stroke-linejoin="round">
+<use href="#folder" x="234" y="181" fill="#a2bbab"/>
+<use href="#folder" x="234" y="226" fill="#f8e8bc"/>
+<use href="#folder" x="234" y="271" fill="#e3aa52"/>
+<path fill="#50716a" d="M159 337H641L603 509H197Z"/>
+<path fill="#f8e8bc" d="M309 381H491V455H309Z"/>
+<path d="M344 418H456"/>
+</g>
+<text x="400" y="630" font-size="98" fill="#fff1d0" textLength="655" lengthAdjust="spacingAndGlyphs">SAVE SHELF</text>
+<text x="400" y="705" font-size="29" fill="#e3aa52" letter-spacing="6">CAMPAIGN ARCHIVE</text>
+</g></svg>
