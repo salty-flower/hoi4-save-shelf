@@ -3,12 +3,12 @@
 [English](README.md) · [下载预览版](https://github.com/salty-flower/hoi4-save-shelf/releases) · [安装与恢复指南](docs/installation.zh-CN.md)
 
 在游戏原来的读档列表里继续使用旧存档，节省磁盘空间。
-保留最新 30 个本地原件，正常退出游戏后自动压缩符合条件的旧档。
+保护自动存档，默认另保留最新 30 个手动档原件，正常退出游戏后自动压缩符合条件的旧档。
 读档时只解压游戏请求的数据块。
 
 **预览版，使用前请单独备份。**
 首次安装需手动解压 win64 ZIP。
-确认插件已加载后，设置 `archive=1` 才会自动压缩并移除校验成功的原件。
+确认插件已加载后，在 `plugins/hoi4_shelf.toml` 设置 `archive = true` 才会自动压缩并移除校验成功的原件。
 关闭归档后，在游戏中删除归档存档仍然有效。
 
 | 平台 | 状态 |
@@ -28,7 +28,13 @@
 删除仍有依赖的快照会先隐藏，等没有依赖后再回收。
 [归档格式与故障处理](docs/archive-format.md)
 
+调整 `keep_manual` 可以指定在自动存档之外保留多少份手动档原件。
+参阅[完整配置说明](docs/installation.zh-CN.md#配置)。
+
 ## 构建与测试
+
+首次开发运行 `prek install`，启用提交前配置检查。
+CI 同样运行 `nix-instantiate --eval --strict config/check.nix`，比对 C++ 配置项清单、随包 TOML 和中英文指南。
 
 在启用 Nix flakes 的 x86-64 Linux 上运行 `nix build`。
 安装 ZIP 和 SHA-256 校验文件位于 `result/release`。

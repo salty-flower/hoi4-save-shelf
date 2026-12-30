@@ -308,7 +308,7 @@ DWORD WINAPI start(void *module) {
             log(dir, "Ambiguous name, skipped " + item.first + " " + a->h.name);
             return true;
         });
-        if (entries.empty() && !fs::exists(plugins / request_name) && !enabled(plugins)) {
+        if (entries.empty() && !fs::exists(plugins / request_name) && !settings(plugins).archive) {
             log(dir, "Ready. Automatic archiving disabled.");
             return 0;
         }

@@ -3,12 +3,12 @@
 [简体中文](README.zh-CN.md) · [Download preview](https://github.com/salty-flower/hoi4-save-shelf/releases) · [Installation and recovery](docs/installation.md)
 
 Keep old campaigns in the normal Hearts of Iron IV load menu while saving disk space.
-Save Shelf keeps the latest 30 local saves unchanged and compresses eligible older saves after a clean exit.
+Save Shelf protects autosaves and keeps the newest 30 manual saves by default and compresses eligible older saves after a clean exit.
 Loading a save reads only the blocks the game requests.
 
 **Preview — make an independent backup first.**
 Install the win64 ZIP manually once.
-Verify the plugin starts, then set `archive=1` to allow removal of verified originals.
+Verify the plugin starts, then set `archive = true` in `plugins/hoi4_shelf.toml` to allow removal of verified originals.
 Deleting an archived save in game still takes effect with archiving disabled.
 
 | Platform | Status |
@@ -29,7 +29,13 @@ Deltas use a single full snapshot and fall back to independent compression when 
 Deleting a snapshot hides it while its dependents still need it.
 [Archive format and failure handling](docs/archive-format.md)
 
+Change `keep_manual` to adjust how many manual originals to keep alongside autosaves.
+See [all configuration options](docs/installation.md#configuration).
+
 ## Build and test
+
+Run `prek install` once to enable the configuration check before each commit.
+CI runs the same `nix-instantiate --eval --strict config/check.nix` check against the C++ option registry, shipped TOML and both guides.
 
 On x86-64 Linux with Nix flakes, run `nix build`.
 Find the ZIP and SHA-256 checksum in `result/release`.

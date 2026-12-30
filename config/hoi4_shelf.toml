@@ -1,0 +1,5 @@
+[shelf]
+# Opt in only after backing up your saves. 先备份存档，再开启自动归档。
+archive = false
+# Keep this many recent manual saves plus all autosaves. 另保留全部自动存档。
+keep_manual = 30

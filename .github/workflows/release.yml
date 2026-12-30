@@ -18,6 +18,8 @@ jobs:
       - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
         env:
           NIX_FIRST_BUILD_UID: "600"
+      - name: Check configuration coverage in both installation guides
+        run: nix-instantiate --eval --strict config/check.nix
       - name: Cross-compile and check distribution
         run: |
           set -euo pipefail
@@ -29,7 +31,7 @@ jobs:
           zip="HOI4-Save-Shelf-v$version-win64.zip"
           cmp "release/$zip" "workshop/$zip"
           unzip -t "release/$zip"
-          unzip -p "release/$zip" plugins/hoi4_shelf.ini | grep -Fx archive=0
+          unzip -p "release/$zip" plugins/hoi4_shelf.toml | cmp - "$GITHUB_WORKSPACE/config/hoi4_shelf.toml"
           grep -Fx "version=\"$version\"" workshop/descriptor.mod
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

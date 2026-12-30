@@ -24,7 +24,6 @@ using u32 = uint32_t;
 using u64 = uint64_t;
 constexpr u32 chunk = 1024 * 1024;
 constexpr u64 limit = 1024ULL * chunk;
-constexpr size_t keep = 30;
 constexpr size_t group = 10;
 // Keep the compressed data on the same volume as the saves, including when
 // Proton's "save games" is a link into the native Linux profile.
@@ -318,7 +317,10 @@ inline fs::path module_dir(HMODULE mod) {
     check(n && n < 32768, "module path unavailable");
     return fs::path(buf).parent_path();
 }
-inline bool enabled(const fs::path &plugins) {
-    return GetPrivateProfileIntW(L"shelf", L"archive", 0, (plugins / L"hoi4_shelf.ini").c_str()) == 1;
-}
+struct Settings {
+#define SHELF_OPTION(type, name, initial) type name = initial;
+#include "settings.def"
+#undef SHELF_OPTION
+};
+Settings settings(const fs::path &plugins);
 } // namespace shelf
