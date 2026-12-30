@@ -1,6 +1,8 @@
 ## v0.2.1 · Preview / 预览版
 
 Fast restarts now interrupt compression between saves.
+If the helper cannot start, the plugin retries briefly and logs a deferral.
+The next successful clean exit rechecks unfinished saves automatically.
 Recovery reports filename conflicts, including case-only collisions.
 The plugin retries individual mounts and recognizes abandoned temporary saves.
 The worker locks across Wine prefixes and clears its own unfinished files inside Save Shelf.
@@ -8,6 +10,7 @@ Wait for the worker to exit before restoring.
 Back up before enabling automatic compression.
 
 快速重启会在文件之间停止压缩，恢复时会报告同名和大小写冲突。
+后台程序启动失败时，插件会短暂重试并记录延期，下次后台程序正常运行且游戏正常退出时自动补做。
 插件支持单档挂载重试，并识别启动时残留的临时存档。
 后台程序增加跨 Wine 前缀锁，清理 Save Shelf 目录内自己的临时文件。
 恢复前请等待后台进程退出，开启自动压缩前请备份。

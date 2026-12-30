@@ -14,7 +14,78 @@ void put(const fs::path &p, const Bytes &bytes) {
     std::ofstream f(p, std::ios::binary);
     write_exact(f, bytes.data(), bytes.size());
 }
+void launch_tests(const fs::path &dir) {
+    fs::create_directories(dir);
+    auto drive = [&](std::vector<DWORD> results, std::vector<int> expected) {
+        WorkerLaunch launch;
+        std::vector<int> calls;
+        for (int t = 0; t <= 120; ++t)
+            launch.tick(t, dir, [&] {
+                calls.push_back(t);
+                return results.at(calls.size() - 1);
+            });
+        launch.defer(dir);
+        check(calls == expected, "worker retry schedule");
+    };
+    drive({731, 1359, 731, 731}, {0, 1, 5, 17});
+    std::ifstream log(dir / "shelf.log");
+    std::string line;
+    int deferred = 0, errors = 0;
+    while (std::getline(log, line)) {
+        deferred += line.starts_with("Worker deferred");
+        errors += line.starts_with("CreateProcessW failed");
+    }
+    check(deferred == 1 && errors == 2, "worker log deduplication");
+    drive({ERROR_FILE_NOT_FOUND}, {0});
+    drive({ERROR_SHARING_VIOLATION, ERROR_SUCCESS}, {0, 1});
+    drive({ERROR_SUCCESS}, {0});
+    std::cout << "PASS bounded worker retries, permanent failure, recovery and log deduplication\n";
+}
+void catch_up(const fs::path &root) {
+    auto dir = shelf_dir(root), saves = dir.parent_path();
+    fs::create_directories(dir);
+    std::ofstream(root / "hoi4_shelf.ini") << "[shelf]\narchive=1\n";
+    const auto epoch = fs::file_time_type::clock::now() - std::chrono::hours(80);
+    auto file = [&](int i) { return saves / ("slot" + std::to_string(i) + ".hoi4"); };
+    auto header = "HOI4txt\r\ngame_unique_id=\"" + guid() + "\"\r\n";
+    auto data = [&](int i) {
+        Bytes bytes(64 * 1024, static_cast<unsigned char>(i));
+        std::copy(header.begin(), header.end(), bytes.begin());
+        return bytes;
+    };
+    for (int i = 0; i < 36; ++i) {
+        put(file(i), data(i));
+        fs::last_write_time(file(i), epoch + std::chrono::hours(i));
+    }
+    // Claim game.lock mid-batch. The worker finishes the current save, then yields.
+    static std::unique_ptr<FileLock> restarting;
+    auto interrupt = [](const fs::path &folder) -> u64 {
+        if (!restarting)
+            restarting = std::make_unique<FileLock>(folder / "game.lock");
+        return available(folder);
+    };
+    Catalog entries;
+    compact(saves, dir, entries, keep, interrupt);
+    check(entries.size() == 1 && !fs::exists(file(0)) && fs::exists(file(1)), "restart boundary");
+    entries.clear();
+    // No worker in the overlapping session. A queued file becomes the newest save.
+    put(file(1), data(99));
+    put(file(36), data(36));
+    restarting.reset();
+    run(root, root);
+    for (int i = 0; i <= 36; ++i)
+        check(fs::exists(file(i)) == (i == 1 || i >= 8), "catch-up retention order");
+    check(catalog(dir).size() == 7, "missing catch-up archives");
+    run(root, root);
+    check(catalog(dir).size() == 7, "catch-up repeated work");
+    offline(saves, "*");
+    for (int i = 0; i <= 36; ++i)
+        check(all(file(i)) == data(i == 1 ? 99 : i), "catch-up content mismatch");
+    std::cout << "PASS interrupted batch, missed session, catch-up, newest 30 and full restore\n";
+}
 void tests(const fs::path &root) {
+    launch_tests(root / "launch");
+    catch_up(root / "restart");
     auto saves = root / "save games", dir = shelf_dir(root);
     fs::create_directories(saves);
     fs::create_directory(dir);

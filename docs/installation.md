@@ -40,7 +40,7 @@ Custom user directories are unsupported.
    Reach the main menu and look in `save games/Save Shelf/shelf.log` for a new `Ready` or `Mounted` line.
    Quit normally.
 5. To opt in, set `archive=1` under `[shelf]` in the INI.
-   After a clean exit, wait for `hoi4_shelf_worker.exe` to finish before relaunching.
+   For uninterrupted compression, let `hoi4_shelf_worker.exe` finish before relaunching.
    With more than 30 supported saves, check for `Full` or `Delta` log entries and load an older save from the normal local list.
 
 ## Use and troubleshooting
@@ -52,6 +52,14 @@ Reading uses 1 MiB blocks without a temporary uncompressed save.
 Compression, recovery and new saves still require free space.
 If space runs low, clear space elsewhere and retry.
 Recovery needs the original sizes plus at least 64 MiB of headroom.
+
+If you restart while compression is running, unfinished saves stay in their original files.
+On Proton the new session may be unable to start the worker.
+After limited retries the plugin logs `Worker deferred`.
+Keep `archive=1` and let the old worker finish.
+The next session with a working helper rescans the folder on clean exit and keeps the newest 30 at that time.
+You do not need to save again.
+If deferral repeats on a fresh launch, check both logs and confirm the worker EXE is installed.
 
 Use the game to delete or overwrite saves.
 Even with automatic compression off, deletion still applies and recovery skips deleted names.

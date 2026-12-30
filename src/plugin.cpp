@@ -144,6 +144,49 @@ Entry local_entry(const Catalog &entries, std::string_view path) {
     return {};
 }
 std::string mount_name(const Entry &a) { return "shelf-" + utf8(a->path.stem()) + ".zip"; }
+
+// The next successful worker scans the directory again. Never compress from
+// inside the game process, even when Proton cannot create a child on restart.
+class WorkerLaunch {
+    static constexpr std::array<int, 3> delays{1, 4, 12};
+    std::array<DWORD, delays.size() + 1> errors{};
+    size_t failures = 0;
+    int next = 0;
+    bool finished = false;
+
+  public:
+    bool done() const { return finished; }
+    void defer(const fs::path &dir) {
+        if (finished)
+            return;
+        finished = true;
+        log(dir, "Worker deferred. Pending work will be rechecked on the next clean exit "
+                 "with a working helper.");
+    }
+    template <class Start> void tick(int elapsed, const fs::path &dir, Start start) {
+        if (finished || elapsed < next)
+            return;
+        DWORD error = start();
+        if (error == ERROR_SUCCESS) {
+            finished = true;
+            if (failures)
+                log(dir, "Worker started after retry");
+            return;
+        }
+        if (std::find(errors.begin(), errors.end(), error) == errors.end())
+            log(dir, "CreateProcessW failed for hoi4_shelf_worker.exe, Win32 " + std::to_string(error));
+        errors[failures] = error;
+        // 731 and 1359 were observed during overlapping Proton sessions.
+        bool retryable = error == ERROR_WAIT_1 || error == ERROR_INTERNAL_ERROR ||
+                         error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
+        if (!retryable || failures == delays.size()) {
+            defer(dir);
+            return;
+        }
+        next = elapsed + delays[failures++];
+    }
+};
+
 #ifndef SHELF_TEST
 struct Session {
     Catalog entries;
@@ -201,18 +244,21 @@ void enable_delete(HMODULE game) {
               MH_EnableHook(reinterpret_cast<void *>(remove)) == MH_OK,
           "cannot enable native save deletion");
 }
-[[maybe_unused]] void worker(const fs::path &plugins) {
+[[maybe_unused]] DWORD worker(const fs::path &plugins) {
     auto exe = plugins / L"hoi4_shelf_worker.exe";
     auto command = L"\"" + exe.wstring() + L"\" " + std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW info{};
     info.cb = sizeof(info);
     PROCESS_INFORMATION child{};
-    check(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
-                         CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, plugins.c_str(), &info,
-                         &child),
-          "cannot start archive worker");
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, plugins.c_str(), &info,
+                        &child)) {
+        DWORD error = GetLastError();
+        return error ? error : ERROR_GEN_FAILURE;
+    }
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
+    return ERROR_SUCCESS;
 }
 DWORD WINAPI start(void *module) {
     try {
@@ -305,42 +351,47 @@ DWORD WINAPI start(void *module) {
         };
         auto visible = std::count_if(entries.begin(), entries.end(),
                                      [](const auto &item) { return !item.second->hidden; });
-        bool started = false;
-        auto refresh = [&] {
+        WorkerLaunch launch;
+        bool announced = false;
+        auto refresh = [&](int elapsed) {
             bool complete = install();
-            if (started)
-                return;
-            bool recovery = fs::exists(plugins / request_name);
-            if ((!complete || incomplete) && !recovery)
-                return;
-            if (complete && !incomplete)
+            if (complete && !incomplete && !announced) {
                 log(dir, "Mounted " + std::to_string(visible) + " saves");
+                announced = true;
+            }
+            if (launch.done() || ((!complete || incomplete) && !fs::exists(plugins / request_name)))
+                return;
             try {
+                launch.tick(elapsed, dir, [&]() -> DWORD {
 #ifdef SHELF_MOCK_HOST
-                std::ofstream(dir / "worker.started") << "ok";
+                    if (fs::exists(dir / "worker.fail"))
+                        return ERROR_WAIT_1;
+                    std::ofstream(dir / "worker.started") << "ok";
+                    return ERROR_SUCCESS;
 #else
-                worker(plugins);
+                    return worker(plugins);
 #endif
-                started = true;
+                });
             } catch (const std::exception &e) {
                 log(dir, e.what());
+                launch.defer(dir);
             }
         };
-        refresh();
-        if (visible)
-            for (int elapsed = 1; elapsed <= 120; ++elapsed) {
-                Sleep(1000);
-                // Chain after startup plugins (in particular the asynchronous save spool).
-                if (elapsed == 15) {
-                    try {
-                        enable_delete(m);
-                        log(dir, "Deletion ready");
-                    } catch (const std::exception &e) {
-                        log(dir, e.what());
-                    }
+        refresh(0);
+        for (int elapsed = 1; elapsed <= 120 && (visible || !launch.done()); ++elapsed) {
+            Sleep(1000);
+            // Chain after startup plugins (in particular the asynchronous save spool).
+            if (visible && elapsed == 15) {
+                try {
+                    enable_delete(m);
+                    log(dir, "Deletion ready");
+                } catch (const std::exception &e) {
+                    log(dir, e.what());
                 }
-                refresh();
             }
+            refresh(elapsed);
+        }
+        launch.defer(dir);
     } catch (const std::exception &e) {
         try {
             log(module_dir(static_cast<HMODULE>(module)), e.what());
