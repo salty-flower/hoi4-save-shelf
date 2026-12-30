@@ -67,7 +67,8 @@ Without TOML, the old `[shelf]` setting `archive=1` still works with the default
 Invalid TOML, unknown keys and invalid values disable automatic compression and are logged in `plugins/shelf.log`.
 
 ## Use and troubleshooting
-Older saves are grouped by campaign in batches of ten.
+Older saves are grouped by campaign and format in batches of up to ten.
+When a delta would save less than 25% over a full archive, the worker starts a new batch.
 The worker keeps unsupported files and originals that would not shrink.
 Reading uses 1 MiB blocks without a temporary uncompressed save.
 Compression, recovery and new saves still require free space.

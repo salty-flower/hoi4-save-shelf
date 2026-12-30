@@ -24,8 +24,9 @@ The included worker can [recover files offline](docs/installation.md#recover-and
 
 ## How it works
 
-Each campaign has batches of up to ten saves.
-Deltas use a single full snapshot and fall back to independent compression when smaller or equal.
+Each campaign and save format has its own batches of up to ten saves.
+A delta must save at least 25% over independent compression, or the save becomes the next snapshot.
+See the [snapshot experiment](docs/snapshot-experiment.md).
 Deleting a snapshot hides it while its dependents still need it.
 [Archive format and failure handling](docs/archive-format.md)
 

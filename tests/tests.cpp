@@ -115,7 +115,85 @@ void configuration(const fs::path &root) {
               fs::exists(saves / "new.hoi4"), "manual retention or autosave rotation");
     std::cout << "PASS TOML precedence, invalid config, legacy INI, protected autosaves + one manual\n";
 }
+void adaptive_policy(const fs::path &root) {
+    check(worthwhile_delta(100, 75) && !worthwhile_delta(100, 76) &&
+              worthwhile_delta(103, 77) && !worthwhile_delta(103, 78),
+          "serialized savings threshold");
+    auto dir = shelf_dir(root), saves = dir.parent_path();
+    fs::create_directories(dir);
+    auto game = guid();
+    auto sample = [&](bool binary, u32 seed) {
+        Bytes bytes(128 * 1024);
+        auto header = binary ? std::string("HOI4bin\x80\x3b\x01\x00\x0f\x00\x24\x00", 15) + game
+                             : "HOI4txt\r\ngame_unique_id=\"" + game + "\"\r\n";
+        std::copy(header.begin(), header.end(), bytes.begin());
+        for (size_t i = 128; i < bytes.size() / 2; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            bytes[i] = static_cast<unsigned char>(seed >> 24);
+        }
+        return bytes;
+    };
+    // Reopen the catalog before and after each append, as separate clean exits do.
+    auto append = [&](std::string name, const Bytes &bytes) {
+        name += ".hoi4";
+        put(saves / name, bytes);
+        auto entries = catalog(dir);
+        compact(saves, dir, entries, 0);
+        auto entry = local_entry(catalog(dir), "save games/" + name);
+        check(entry && entry->decode(0) == bytes && !fs::exists(saves / name), "adaptive append");
+        return entry;
+    };
+    auto text = sample(false, 7), binary = sample(true, 7), changed = sample(false, 321);
+    auto first = append("text", text);
+    auto other = append("binary", binary);
+    check(!first->base && !other->base, "mixed format shared a base");
+    auto t = append("text2", text), b = append("binary2", binary);
+    check(t->base && t->base->path == first->path && b->base && b->base->path == other->path,
+          "did not resume independent formats");
+    auto fresh = append("changed", changed);
+    check(!fresh->base && fresh->h.ordinal == 2, "weak delta kept an obsolete snapshot");
+    for (int i = 1; i < 10; ++i) {
+        auto next = append("same" + std::to_string(i), changed);
+        check(next->base && next->base->path == fresh->path && next->h.ordinal == u64(2 + i),
+              "failed to resume refreshed snapshot");
+    }
+    auto entries = catalog(dir);
+    local_entry(entries, "save games/same4.hoi4")->hide();
+    collect(entries);
+    check(!append("rollover", changed)->base, "deletion incorrectly reset the group span");
+    other->hide();
+    auto after = append("binary3", binary);
+    check(!after->base && catalog(dir).at(utf8(b->path.stem()))->decode(0) == binary,
+          "reused deleted base or broke old dependents");
+
+    // A v0.2.1 preview archive may contain a binary delta on a text snapshot.
+    // Reading that pair must still work, but it cannot seed another binary delta.
+    auto legacy = shelf_dir(root / "legacy");
+    fs::create_directories(legacy);
+    auto fixture = [&](std::string name, const Bytes &bytes, const Entry &base) {
+        auto p = root / name;
+        put(p, bytes);
+        Source source(p);
+        source.h.ordinal = base ? 1 : 0;
+        auto target = legacy / (guid() + ".h4s");
+        encode(source, base, target);
+        return std::make_shared<Archive>(target);
+    };
+    auto old = fixture("old.hoi4", text, nullptr);
+    auto oldDelta = fixture("old-delta.hoi4", binary, old);
+    auto before = all(oldDelta->path);
+    auto mixed = catalog(legacy);
+    SnapshotPolicy policy(mixed);
+    auto plan = policy.plan(game, SaveFormat::text);
+    check(plan.base && plan.base->path == old->path && plan.ordinal == 2 &&
+              !policy.plan(game, SaveFormat::binary).base &&
+              !policy.plan(guid(), SaveFormat::text).base &&
+              mixed.at(utf8(oldDelta->path.stem()))->decode(0) == binary && all(oldDelta->path) == before,
+          "legacy mixed batch compatibility");
+    std::cout << "PASS adaptive threshold, format isolation, incremental groups, deletion and legacy reads\n";
+}
 void tests(const fs::path &root) {
+    adaptive_policy(root / "adaptive");
     configuration(root / "config");
     launch_tests(root / "launch");
     catch_up(root / "restart");

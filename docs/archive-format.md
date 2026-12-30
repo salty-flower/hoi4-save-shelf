@@ -12,6 +12,11 @@ Use the packed little-endian Header and Part structures in [shelf.hpp](../src/sh
 
 The worker accepts HOI4txt and HOI4bin saves from 8 bytes through 1 GiB.
 Unknown campaign IDs use independent compression.
+Keep text and binary snapshots separate even when the campaign UUID matches.
+Use a single direct base for at most nine deltas.
+Start a new group when a delta would exceed 75% of the independently compressed size.
+For old mixed-format groups, retain each existing base reference and infer the base format from its first decoded block.
+See [experimental results](snapshot-experiment.md).
 It compares compressed sizes and verifies decoded bytes against the locked source before retiring it.
 CRC detects accidental corruption and provides no authentication.
 Use only trusted backups.
