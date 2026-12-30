@@ -15,8 +15,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
-        with:
-          install_options: --no-daemon
+        env:
+          NIX_FIRST_BUILD_UID: "600"
       - name: Cross-compile and check distribution
         run: |
           set -euo pipefail
@@ -30,7 +30,7 @@ jobs:
           unzip -t "release/$zip"
           unzip -p "release/$zip" plugins/hoi4_shelf.ini | grep -Fx archive=0
           grep -Fx "version=\"$version\"" workshop/descriptor.mod
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: distribution
           path: result/
@@ -39,7 +39,7 @@ jobs:
     needs: build
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: distribution
       - name: Test archive engine, offline recovery and optional loader
@@ -68,7 +68,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: distribution
       - name: Prepare pre-release for review
