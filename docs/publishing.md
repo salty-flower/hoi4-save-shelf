@@ -6,6 +6,8 @@
    更换加载器时重新核对来源、许可、上游 ZIP 及内部 DLL 的 SHA-256。
 2. 运行 `nix build`、`wine result/tests/shelf-tests.exe` 和 `(cd result/release && sha256sum -c SHA256SUMS)`。
    在隔离存档目录测试全新安装、与加速器和输入法共存、归档后重启、删除、覆盖及离线恢复。
+   开启历史，验证同名覆盖、自动档轮换、删除后退出与重启。
+   启用 Event Markers 后，载入宣战前后两份历史档并对照外交状态。
    不向 GitHub 上传真实存档或个人日志。
 3. 推送 main，确认 CI 通过后创建与版本一致的 v 标签并推送。
    标签工作流在 Windows 合成测试成功后生成预发布草稿。

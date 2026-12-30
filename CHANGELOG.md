@@ -1,3 +1,19 @@
+## v0.3.0 · Unreleased / 未发布
+
+Group by campaign and format, refreshing snapshots when deltas save less than 25%.
+Opt in with `history = true` to keep compressed manual and automatic save versions.
+Optional event labels mark nearby saves. Delete history manually to reclaim space.
+Front labels skip backward dates. The exit scan skips full reads of known history versions.
+Experimental stream capture is off by default and verifies all bytes against the published save.
+When migrating from INI, copying the supplied TOML resets automatic compression to off.
+
+按战役和格式分组，差量收益不足 25% 时更新快照。
+设置 `history = true` 可另存手动档和自动档的压缩历史，可选事件标签标记附近存档。
+历史版本需手动删除才能回收空间。
+游戏日期倒退时跳过调兵比较，退出扫描不再整档读回已记录的历史版本。
+实验性写入流捕获默认关闭，开启后仍会逐字节核对最终文件。
+从 INI 升级时，复制随包 TOML 会关闭自动归档，如需开启请重新设置 `archive = true`。
+
 ## v0.2.1 · Preview / 预览版
 
 Configure automatic compression and manual retention in plugins/hoi4_shelf.toml.

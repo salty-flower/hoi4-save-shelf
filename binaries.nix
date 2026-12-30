@@ -29,7 +29,7 @@ runCommand "hoi4-save-shelf-${version}" { } ''
   ${win.stdenv.cc}/bin/x86_64-w64-mingw32-g++ "''${flags[@]}" -isystem ${tomlplusplus.src}/include -c ${./src/settings.cpp} -o settings.o
   build -shared -I${minhook}/include ${./src/plugin.cpp} settings.o buffer.o hook.o trampoline.o hde64.o -o "$out"/plugins/hoi4_shelf.dll
   build -municode -mwindows ${./src/archive.cpp} settings.o -o "$out"/plugins/hoi4_shelf_worker.exe
-  build ${./tests/tests.cpp} settings.o -o "$out/tests/shelf-tests.exe"
+  build ${./tests}/tests.cpp settings.o -o "$out/tests/shelf-tests.exe"
   mkdir "$out/tests/host"
   build -DSHELF_MOCK_HOST -shared -I${minhook}/include ${./src/plugin.cpp} settings.o buffer.o hook.o trampoline.o hde64.o -o "$out/tests/host/mock.dll"
   cp ${./tests/physfs.def} host.def

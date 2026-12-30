@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <zstd.h>
+#include "labels.hpp"
 
 namespace shelf {
 namespace fs = std::filesystem;
@@ -170,6 +171,15 @@ struct Archive {
     std::vector<u64> offsets;
     std::shared_ptr<Archive> base;
     bool hidden = false;
+    Labels tags{};
+    fs::path tag_path() const { return fs::path(path).replace_extension(".labels"); }
+    void mark(Labels additions) {
+        Labels updated{uint8_t(tags.before | additions.before), uint8_t(tags.after | additions.after)};
+        if (updated.before != tags.before || updated.after != tags.after) {
+            publish(tag_path(), &updated, sizeof updated);
+            tags = updated;
+        }
+    }
     fs::path marker() const { return fs::path(path).replace_extension(".deleted"); }
     explicit Archive(fs::path p) : path(std::move(p)) {
         std::ifstream in(path, std::ios::binary);
@@ -188,6 +198,12 @@ struct Archive {
             pos += part.stored;
         }
         check(pos == fs::file_size(path), "incomplete archive");
+        if (std::string_view(h.name).starts_with("SS-")) {
+            std::ifstream labels(tag_path(), std::ios::binary);
+            Labels found{};
+            if (labels.read(reinterpret_cast<char *>(&found), sizeof found) && labels.peek() == EOF)
+                tags = found;
+        }
         if (fs::exists(marker())) {
             std::ifstream f(marker(), std::ios::binary);
             u32 seal_value;
@@ -279,6 +295,10 @@ struct Archive {
 };
 using Entry = std::shared_ptr<Archive>;
 using Catalog = std::map<std::string, Entry>;
+// Only change the name shown in PhysFS. Keep the stored recovery name stable.
+inline std::string display_name(const Entry &a) {
+    return a->tags.prefix() + a->h.name;
+}
 inline Catalog catalog(const fs::path &dir, bool *incomplete = nullptr) {
     Catalog c;
     for (auto &file : fs::directory_iterator(dir)) {

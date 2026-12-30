@@ -46,13 +46,20 @@ Custom user directories are unsupported.
 ## Configuration
 
 Edit `plugins/hoi4_shelf.toml` while the game and worker are closed.
-Keep both options under `[shelf]`.
+Keep all options under `[shelf]`.
 
 <!-- shelf-options -->
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `archive` | `false` | Set to `true` to compress eligible old local saves after a clean exit and remove verified originals. Set to `false` to stop automatic compression while retaining access to archived saves. |
 | `keep_manual` | `30` | Positive integer. Keep this many of the newest manual saves by modification time across all campaigns, in addition to every recognized autosave. |
+| `history` | `false` | Also retain compressed versions of local automatic and manual saves during play. Independent of `archive`. Requires a game restart. |
+| `stream_capture` | `false` | Experimental. Capture bytes the game writes to a temporary save from several threads, up to 256 MiB per save, and use them for history. Requires `history = true` and a game restart. |
+| `mark_war` | `true` | Label the saves around a declaration of war involving the player. Requires history and Event Markers. |
+| `mark_peace` | `true` | Label the start and end of a peace conference involving the player. Requires history and Event Markers. |
+| `mark_justification` | `true` | Label the first observed daily pulse of a player war goal justification. Requires history and Event Markers. |
+| `mark_fronts` | `true` | Compare player unit assignments between consecutive text history saves. Requires history. |
+| `front_threshold` | `12` | Minimum number of existing player units with changed assignments to label a front reorganization. Positive integer. |
 <!-- shelf-options -->
 
 With seven autosaves and `keep_manual = 1`, all seven and the latest manual save stay uncompressed.
@@ -65,6 +72,52 @@ Restore any previously archived autosaves before relying on rotation.
 TOML takes precedence over the old `hoi4_shelf.ini`.
 Without TOML, the old `[shelf]` setting `archive=1` still works with the default manual count.
 Invalid TOML, unknown keys and invalid values disable automatic compression and are logged in `plugins/shelf.log`.
+
+## Optional save history
+
+Set `history = true` and restart to keep compressed versions of automatic and manual saves.
+Leave `archive = false` to retain the normal originals.
+Save twice to the same slot, then reopen the local load menu and look for `SS-` entries.
+The game date is the actual save date.
+The suffix records UTC file time and a short identifier.
+Delete unwanted versions in game. History has no automatic expiry or `keep_manual` limit.
+
+By default the plugin reads finalized local saves into memory and verifies the compressed copy before publishing it.
+It cannot rescue a failed game save.
+Rapid overwrites, an abrupt exit, incomplete files, low memory or insufficient disk space can leave gaps.
+Check `History` and `History skipped` in the shelf log.
+
+### Experimental stream capture
+
+Set `stream_capture = true` together with `history = true`, then restart.
+The plugin can join a body and a later append written by different threads.
+It captures at most 256 MiB per save. The game still writes the normal save to disk.
+Capture can lengthen writes and raise peak memory.
+`Stream hit` means every captured byte matched the published file.
+The plugin still reads the whole file for verification in blocks of up to 1 MiB.
+Check for a corresponding `History` line to confirm a new version.
+Overlapping writes, seeks and uncertain file identity fall back to reading the completed file.
+The accelerator's async save spool can defer file creation and prevent capture.
+Keep your usual accelerator settings and leave capture off unless testing it.
+
+### Event labels
+
+For diplomacy labels, merge `optional-events/mod` into the HOI4 Documents profile beside `save games`.
+Enable **HOI4 Save Shelf - Event Markers** in the launcher's active playset.
+Use only in single-player outside Ironman. This companion changes the game checksum.
+Disable it and remove `mod/shelf_events.mod` and `mod/shelf_events` to uninstall it.
+
+* `War`, `Talks` and `Peace` indicate a declaration, conference start and conference end.
+  `Goal` marks the first observed day of a continuous justification. Overlapping goals can merge.
+* `Front` works without the companion on text saves.
+  It counts existing player units reassigned between armies, field marshal groups, theaters or front orders.
+  Changing only the commander does not count.
+  A date rollback skips comparison. Changes in the same game hour still count, including after some reloads.
+  Normal border movement alone does not count.
+* `Before` and `After` bracket signals with available history saves.
+  A war at 15:00 between saves at 12:00 and 18:00 labels those two saves.
+  No extra save is forced. Signals can merge, arrive late or lack one side.
+  For named recovery use the filename starting at `SS-` in the history log, omitting labels.
 
 ## Use and troubleshooting
 Older saves are grouped by campaign and format in batches of up to ten.
@@ -94,7 +147,7 @@ If deletion fails, keep the archives and check the log before trying again.
 
 ## Recover and uninstall
 
-Set `archive = false` and close the game before recovery.
+Close the game and set `archive = false` and `history = false` before recovery.
 Wait for the previous worker to exit, including in other Wine prefixes.
 Existing files must match content and timestamp.
 Different or ambiguous names (including case collisions) cause incomplete recovery.

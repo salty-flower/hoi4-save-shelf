@@ -1,4 +1,5 @@
 #include "shelf.hpp"
+#include "history.hpp"
 #include <mutex>
 #include <shlobj.h>
 #ifndef SHELF_TEST
@@ -26,9 +27,11 @@ struct View {
     Entry a;
     Bytes front, back;
     u64 size;
-    explicit View(Entry entry) : a(std::move(entry)) {
+    explicit View(Entry entry, std::string title = {}) : a(std::move(entry)) {
         const auto &h = a->h;
-        auto n = std::strlen(h.name);
+        if (title.empty())
+            title = h.name;
+        auto n = title.size();
         WORD date = 33, time = 0;
         FILETIME local{};
         if (FileTimeToLocalFileTime(&h.time, &local))
@@ -54,7 +57,7 @@ struct View {
             put(*b, 0);
             if (central)
                 b->resize(b->size() + 14);
-            b->insert(b->end(), h.name, h.name + n);
+            b->insert(b->end(), title.begin(), title.end());
         }
         auto central = back.size();
         put(back, 0x06054b50, 4);
@@ -131,7 +134,7 @@ struct Stream : Io {
 };
 // A save name can be reused. Hide only the immutable archive IDs visible
 // under that name in this session, never a future save with the same name.
-Entry local_entry(const Catalog &entries, std::string_view path) {
+[[maybe_unused]] Entry local_entry(const Catalog &entries, std::string_view path) {
     if (!path.starts_with("save games/") && !path.starts_with("save games\\"))
         return {};
     path.remove_prefix(11);
@@ -145,8 +148,8 @@ Entry local_entry(const Catalog &entries, std::string_view path) {
 }
 std::string mount_name(const Entry &a) { return "shelf-" + utf8(a->path.stem()) + ".zip"; }
 
-// The next successful worker scans the directory again. Never compress from
-// inside the game process, even when Proton cannot create a child on restart.
+// The next successful worker scans the directory again. Only the worker
+// may retire originals, even when Proton cannot create a child on restart.
 class WorkerLaunch {
     static constexpr std::array<int, 3> delays{1, 4, 12};
     std::array<DWORD, delays.size() + 1> errors{};
@@ -194,10 +197,87 @@ struct Session {
     std::unique_ptr<FileLock> game, guard;
     fs::path dir;
     std::mutex mutex;
+    std::map<std::string, std::string> shown;
+    std::vector<MemorySave> originals;
+    std::map<std::string, u64> captured;
+    void *(*open_write)(const char *) = nullptr;
+    void *(*open_append)(const char *) = nullptr;
+    long long (*write_bytes)(void *, const void *, u64) = nullptr;
+    int (*close_file)(void *) = nullptr;
+    int (*seek_file)(void *, u64) = nullptr;
+    SaveCapture stream;
+    std::atomic<bool> observing{};
+    fs::path saves;
     int (*unmount)(const char *) = nullptr;
     int (*remove)(const char *) = nullptr;
 };
 Session session;
+// Preserve a pre-existing slot before the game starts replacing it. Never
+// report success to the game for a failed write.
+void *open_save(const char *path) noexcept {
+    try {
+        std::string_view n(path ? path : "");
+        if ((n.starts_with("save games/") || n.starts_with("save games\\")) &&
+            n.ends_with("_temp.hoi4")) {
+            n.remove_prefix(11);
+            auto name = std::string(n.substr(0, n.size() - 10)) + ".hoi4";
+            if (safe_name(name)) {
+                auto p = session.dir.parent_path() /
+                         fs::path(reinterpret_cast<const char8_t *>(name.c_str()));
+                WIN32_FILE_ATTRIBUTE_DATA info{};
+                if (GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &info)) {
+                    bool need;
+                    {
+                        std::lock_guard guard(session.mutex);
+                        size_t queued = info.nFileSizeLow;
+                        for (const auto &item : session.originals)
+                            queued += item.raw.size();
+                        need = !info.nFileSizeHigh && queued <= 512 * chunk &&
+                               session.captured[name] != ticks(info.ftLastWriteTime);
+                    }
+                    if (need) {
+                        auto old = read_save(p);
+                        std::lock_guard guard(session.mutex);
+                        size_t queued = old.raw.size();
+                        for (auto &item : session.originals)
+                            queued += item.raw.size();
+                        check(queued <= 512 * chunk, "history queue full");
+                        session.originals.push_back(std::move(old));
+                    }
+                }
+            }
+        }
+    } catch (...) {
+        try {
+            log(session.dir, "Could not capture previous slot");
+        } catch (...) {
+        }
+    }
+    auto f = session.open_write(path);
+    if (session.observing)
+        session.stream.opened(session.saves, path, f, false);
+    return f;
+}
+void *append_save(const char *path) noexcept {
+    auto f = session.open_append(path);
+    if (session.observing)
+        session.stream.opened(session.saves, path, f, true);
+    return f;
+}
+long long write_save(void *file, const void *data, u64 count) noexcept {
+    auto n = session.write_bytes(file, data, count);
+    session.stream.wrote(file, data, count, n);
+    return n;
+}
+int close_save(void *file) noexcept {
+    auto result = session.close_file(file);
+    session.stream.closed(file, result);
+    return result;
+}
+int seek_save(void *file, u64 pos) noexcept {
+    session.stream.cancel(file);
+    return session.seek_file(file, pos);
+}
 int delete_save(const char *path) noexcept {
     // Preserve the game's own deletion and the accelerator's save-spool barrier.
     auto result = session.remove(path);
@@ -205,11 +285,20 @@ int delete_save(const char *path) noexcept {
         return result;
     try {
         std::lock_guard guard(session.mutex);
-        auto a = local_entry(session.entries, path);
+        Entry a;
+        std::string_view requested(path);
+        if (!requested.starts_with("save games/") && !requested.starts_with("save games\\"))
+            return result;
+        requested.remove_prefix(11);
+        for (auto &[id, title] : session.shown)
+            if (requested == title && !session.entries.at(id)->hidden) {
+                a = session.entries.at(id);
+                break;
+            }
         if (!a)
             return result;
         auto physical =
-            session.dir.parent_path() / fs::path(reinterpret_cast<const char8_t *>(a->h.name));
+            session.dir.parent_path() / fs::path(reinterpret_cast<const char8_t *>(requested.data()));
         if (fs::exists(physical))
             return result;
         // HOI4 also deletes the destination just before moving a completed
@@ -234,7 +323,7 @@ int delete_save(const char *path) noexcept {
         return result;
     }
 }
-void enable_delete(HMODULE game) {
+void enable_delete(HMODULE game, bool history, bool stream_capture) {
     session.unmount = (int (*)(const char *))GetProcAddress(game, "?PHYSFS_unmount@@YAHPEBD@Z");
     auto remove = GetProcAddress(game, "?PHYSFS_delete@@YAHPEBD@Z");
     check(session.unmount && remove, "unsupported PhysFS deletion");
@@ -243,6 +332,29 @@ void enable_delete(HMODULE game) {
                         reinterpret_cast<void **>(&session.remove)) == MH_OK &&
               MH_EnableHook(reinterpret_cast<void *>(remove)) == MH_OK,
           "cannot enable native save deletion");
+    if (history) {
+        auto open = GetProcAddress(game, "?PHYSFS_openWrite@@YAPEAUPHYSFS_File@@PEBD@Z");
+        check(open &&
+                  MH_CreateHook(reinterpret_cast<void *>(open), reinterpret_cast<void *>(open_save),
+                                reinterpret_cast<void **>(&session.open_write)) == MH_OK &&
+                  MH_EnableHook(reinterpret_cast<void *>(open)) == MH_OK,
+              "cannot observe slot replacements");
+        if (!stream_capture)
+            return;
+        auto observe = [&](const char *symbol, auto hook, auto original) {
+            auto fn = reinterpret_cast<void *>(GetProcAddress(game, symbol));
+            check(fn &&
+                      MH_CreateHook(fn, reinterpret_cast<void *>(hook),
+                                    reinterpret_cast<void **>(original)) == MH_OK &&
+                      MH_EnableHook(fn) == MH_OK,
+                  "Stream unavailable, using finalized files");
+        };
+        observe("?PHYSFS_openAppend@@YAPEAUPHYSFS_File@@PEBD@Z", append_save, &session.open_append);
+        observe("?PHYSFS_seek@@YAHPEAUPHYSFS_File@@_K@Z", seek_save, &session.seek_file);
+        observe("?PHYSFS_close@@YAHPEAUPHYSFS_File@@@Z", close_save, &session.close_file);
+        observe("?PHYSFS_writeBytes@@YA_JPEAUPHYSFS_File@@PEBX_K@Z", write_save, &session.write_bytes);
+        session.observing = true;
+    }
 }
 [[maybe_unused]] DWORD worker(const fs::path &plugins) {
     auto exe = plugins / L"hoi4_shelf_worker.exe";
@@ -293,6 +405,7 @@ DWORD WINAPI start(void *module) {
         session.guard = std::make_unique<FileLock>(dir / L"worker.lock", 1200);
         bool incomplete = false;
         session.dir = dir;
+        session.saves = dir.parent_path();
         auto &entries = session.entries;
         entries = catalog(dir, &incomplete);
         // Do not expose an arbitrary winner for legacy case collisions.
@@ -308,7 +421,9 @@ DWORD WINAPI start(void *module) {
             log(dir, "Ambiguous name, skipped " + item.first + " " + a->h.name);
             return true;
         });
-        if (entries.empty() && !fs::exists(plugins / request_name) && !settings(plugins).archive) {
+        auto config = settings(plugins);
+        bool tracking = config.history && !incomplete && !fs::exists(plugins / request_name);
+        if (entries.empty() && !fs::exists(plugins / request_name) && !config.archive && !tracking) {
             log(dir, "Ready. Automatic archiving disabled.");
             return 0;
         }
@@ -316,7 +431,8 @@ DWORD WINAPI start(void *module) {
             if (a->hidden)
                 continue;
             try {
-                auto p = fs::path(reinterpret_cast<const char8_t *>(a->h.name));
+                auto title = display_name(a);
+                auto p = fs::path(reinterpret_cast<const char8_t *>(title.c_str()));
                 auto temp = dir.parent_path() / (p.stem().wstring() + L"_temp.hoi4");
                 if (fs::exists(temp))
                     session.stale.emplace(a->h.name, a->temporary_id(temp));
@@ -336,12 +452,16 @@ DWORD WINAPI start(void *module) {
                         session.unmount(zip.c_str());
                     continue;
                 }
-                if (point(zip.c_str()))
-                    continue;
+                auto title = display_name(a);
+                if (point(zip.c_str())) {
+                    if (session.shown[id] == title || !session.unmount || !session.unmount(zip.c_str()))
+                        continue;
+                }
                 try {
-                    auto io = std::make_unique<Stream>(std::make_shared<View>(a));
+                    auto io = std::make_unique<Stream>(std::make_shared<View>(a, title));
                     check(mount(io.get(), zip.c_str(), "save games", 1) != 0, "PhysFS mount failed");
                     io.release();
+                    session.shown[id] = title;
                 } catch (const std::exception &e) {
                     complete = false;
                     log(dir, "Retry " + id + " - " + e.what());
@@ -353,8 +473,10 @@ DWORD WINAPI start(void *module) {
                                      [](const auto &item) { return !item.second->hidden; });
         WorkerLaunch launch;
         bool announced = false;
+        bool retry_mount = false;
         auto refresh = [&](int elapsed) {
             bool complete = install();
+            retry_mount = !complete;
             if (complete && !incomplete && !announced) {
                 log(dir, "Mounted " + std::to_string(visible) + " saves");
                 announced = true;
@@ -378,18 +500,69 @@ DWORD WINAPI start(void *module) {
             }
         };
         refresh(0);
-        for (int elapsed = 1; elapsed <= 120 && (visible || !launch.done()); ++elapsed) {
+        FILETIME started{}, exit{}, kernel{}, user{};
+        std::unique_ptr<History> history;
+        if (tracking && GetProcessTimes(GetCurrentProcess(), &started, &exit, &kernel, &user))
+            history = std::make_unique<History>(dir, config, catalog(dir));
+        for (unsigned elapsed = 1; history || (elapsed <= 120 && (visible || !launch.done()));
+             ++elapsed) {
             Sleep(1000);
             // Chain after startup plugins (in particular the asynchronous save spool).
-            if (visible && elapsed == 15) {
+            if ((visible || history) && elapsed == 15) {
                 try {
-                    enable_delete(m);
+                    enable_delete(m, bool(history), config.stream_capture);
                     log(dir, "Deletion ready");
                 } catch (const std::exception &e) {
                     log(dir, e.what());
                 }
             }
-            refresh(elapsed);
+            bool changed = false;
+            if (history) {
+                try {
+                    std::vector<MemorySave> old;
+                    {
+                        std::lock_guard lock(session.mutex);
+                        old.swap(session.originals);
+                    }
+                    auto publish = [&](const Entry &a) {
+                        if (!a)
+                            return;
+                        std::lock_guard lock(session.mutex);
+                        session.entries.emplace(utf8(a->path.stem()), std::make_shared<Archive>(a->path))
+                            .first->second->base = a->base;
+                        changed = true;
+                    };
+                    for (auto &save : old) {
+                        try {
+                            publish(history->append(save, true));
+                        } catch (const std::exception &e) {
+                            log(dir, std::string("Previous slot skipped: ") + e.what());
+                        }
+                    }
+                    history->events.read(root / "logs" / "game.log", config);
+                    if (history->events.reset_timeline) {
+                        history->previous.reset();
+                        history->last_front = {};
+                        history->events.reset_timeline = false;
+                    }
+                    history->scan(ticks(started), publish, false, &session.stream);
+                    if (changed) {
+                        std::lock_guard lock(session.mutex);
+                        for (auto &[name, version] : history->recorded) {
+                            auto it = entries.find(utf8(version->path.stem()));
+                            if (it != entries.end())
+                                it->second->tags = version->tags;
+                        }
+                        session.captured = history->captured;
+                    }
+                } catch (const std::exception &e) {
+                    log(dir, e.what());
+                }
+            }
+            if (elapsed <= 120 || changed || retry_mount)
+                refresh(elapsed);
+            if (elapsed == 120)
+                launch.defer(dir);
         }
         launch.defer(dir);
     } catch (const std::exception &e) {

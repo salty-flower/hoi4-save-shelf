@@ -12,6 +12,8 @@
 Proton 启动选项填写 WINEDLLOVERRIDES="version=n,b" %command%
 阅读 INSTALL.zh-CN.md 后再在 plugins/hoi4_shelf.toml 设置 archive = true。校验成功会移除原件。
 关闭压缩后在游戏里删除存档仍然有效。
+可选 history = true 保留手动档和自动档的历史版本，占用额外空间，需手动清理。
+外交事件标签需额外启用随包 Event Markers 模组，仅限非铁人单机。
 keep_manual 指定额外保留的手动档数量，最小为 1。
 升级时保留 TOML 或旧版 INI，手动替换本插件的 DLL 和 EXE。
 卸载前先恢复全部存档。取消订阅不会移除已复制的文件。
