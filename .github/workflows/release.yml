@@ -66,6 +66,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Host fixture failed' }
           ./hoi4.exe
           if ($LASTEXITCODE) { throw 'PhysFS integration failed' }
+          New-Item -ItemType Directory empty | Out-Null
+          Copy-Item hoi4.exe,mock.dll empty/
+          Set-Location empty
+          ./hoi4.exe --empty-retry
+          if ($LASTEXITCODE) { throw 'Empty profile retry failed' }
   draft:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     needs: windows

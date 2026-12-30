@@ -25,8 +25,29 @@ extern "C" __attribute__((noinline)) int remove_save(const char *name) {
     InterlockedIncrement(&calls);
     return DeleteFileA(name) != 0;
 }
-int main() try {
+int main(int argc, char **argv) try {
     auto dir = shelf_dir(".");
+    if (argc == 2 && std::string_view(argv[1]) == "--empty-retry") {
+        check(fs::create_directories(dir), "expected a fresh profile");
+        std::ofstream("hoi4_shelf.ini") << "[shelf]\narchive=1\n";
+        std::ofstream(dir / "worker.fail") << "simulate 731";
+        check(LoadLibraryW(L".\\mock.dll") != nullptr, "plugin did not load");
+        for (int i = 0; i < 200; ++i) {
+            std::ifstream log(dir / "shelf.log");
+            std::string line;
+            while (std::getline(log, line)) {
+                if (line.find("Win32 731") != line.npos)
+                    fs::remove(dir / "worker.fail");
+                if (line.starts_with("Worker started after retry")) {
+                    check(attempts == 0 && fs::exists(dir / "worker.started"), "empty profile retry");
+                    std::cout << "PASS worker retry with no archives\n";
+                    return 0;
+                }
+            }
+            Sleep(50);
+        }
+        throw std::runtime_error("missing empty profile retry");
+    }
     check(fs::exists(dir / "fixture.ready"), "missing synthetic profile");
     std::ofstream("save games/Test save_temp.hoi4") << "abandoned";
     {
