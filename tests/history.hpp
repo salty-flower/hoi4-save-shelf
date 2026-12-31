@@ -42,9 +42,58 @@ void history_tests(const fs::path &root) {
     check(!h.captured.contains("partial.hoi4") && h.captured.contains("manual.hoi4"),
           "failed read suppressed pre-write capture");
     auto entries = catalog(dir);
-    check(display_name(entries.at(utf8(versions[0]->path.stem()))).starts_with("Before-War ") &&
-              display_name(entries.at(utf8(versions[1]->path.stem()))).starts_with("After-War "),
-          "labels");
+    {
+        auto first = utf8(versions[0]->path.stem()), second = utf8(versions[1]->path.stem());
+        const std::string name = versions[0]->h.name, other = versions[1]->h.name;
+        auto names = titles(entries, config, saves);
+        check(names.at(first) == "Before-War " + name && names.at(second) == "After-War " + other, "labels");
+        auto custom = config;
+        custom.label_names.war = "战争";
+        custom.label_names.before = "{events}前";
+        custom.label_names.after = "{events}后";
+        custom.save_name = "{label} {slot} {year}";
+        auto year = std::to_string(1900 + [&] {
+            auto t = std::time(nullptr);
+            return std::localtime(&t)->tm_year;
+        }());
+        names = titles(entries, custom, saves);
+        check(names.at(first) == "战争前 manual " + year + ".hoi4" &&
+                  names.at(second) == "战争后 manual " + year + ".hoi4",
+              "custom name");
+        // Same titles, the slot's own name and a file on disk all get the short id.
+        custom.save_name = "{slot} old";
+        names = titles(entries, custom, saves);
+        check(names.at(first) == "manual old.hoi4" &&
+                  names.at(second) == "manual old " + version_id(other) + ".hoi4",
+              "duplicate title");
+        put(saves / "MANUAL old.hoi4", raw);
+        check(titles(entries, custom, saves).at(first) == "manual old " + version_id(name) + ".hoi4",
+              "title hides a real save");
+        fs::remove(saves / "MANUAL old.hoi4");
+        custom.save_name = "{slot}";
+        names = titles(entries, custom, saves);
+        check(names.at(first) == "manual " + version_id(name) + ".hoi4", "title equals its slot");
+        custom.save_name = "same";
+        names = titles(entries, custom, saves);
+        check(names.at(first) == "same.hoi4" && names.at(second) == "same " + version_id(other) + ".hoi4",
+              "constant title");
+        // A label equal to another version's stored name must not take it.
+        custom.save_name = "{label}";
+        custom.label_names.after = name.substr(0, name.size() - 5);
+        auto untagged = std::exchange(entries.at(first)->tags, Labels{});
+        names = titles(entries, custom, saves);
+        check(names.at(first) == name && !same_name(names.at(second), name), "took a stored name");
+        entries.at(first)->tags = untagged;
+        custom.save_name = std::string(300, 'x');
+        check(titles(entries, custom, saves).at(first) == name, "overlong title");
+        custom.save_name = "{label}";
+        auto tags = std::exchange(entries.at(first)->tags, Labels{});
+        check(titles(entries, custom, saves).at(first) == " " + version_id(name) + ".hoi4" ||
+                  titles(entries, custom, saves).at(first) == name,
+              "empty title");
+        entries.at(first)->tags = tags;
+        check(version_slot("SS-manual.hoi4").empty() && version_slot(name) == "manual", "version name");
+    }
     run(root, root, 1);
     check(catalog(dir).size() == 2, "exit duplicate");
     offline(saves, versions[0]->h.name);

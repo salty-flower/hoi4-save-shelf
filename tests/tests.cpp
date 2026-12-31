@@ -2,6 +2,7 @@
 #include "archive.cpp"
 #include "plugin.cpp"
 #include "front.hpp"
+#include <ctime>
 #include <functional>
 #include <iostream>
 #include <thread>
@@ -109,6 +110,29 @@ void configuration(const fs::path &root) {
     check(chosen.has(chosen.declare) && chosen.has(chosen.theater) && !chosen.has(chosen.attacked) &&
               !chosen.has(chosen.reorganize),
           "trigger list");
+    for (auto bad : {"save_name = \"{slot}: {day}\"", "save_name = \"{nmae}\"", "save_name = \"{slot\"",
+                     "save_name = \"}\"", "save_name = \"{slot}_temp\"", "label_names = { war = \"a/b\" }",
+                     "label_names = { before = \"{war}\" }"}) {
+        std::ofstream(toml) << "[shelf]\narchive = true\n" << bad << "\n";
+        auto result = settings(root);
+        check(result.archive && result.save_name == "{label} {name}" && result.label_names.war == "War" &&
+                  result.label_names.before == "Before-{events}",
+              "bad name format");
+    }
+    for (auto bad : {"save_name = 1", "label_names = \"war\"", "label_names = { wra = \"x\" }"}) {
+        std::ofstream(toml) << "[shelf]\narchive = true\n" << bad << "\n";
+        check(!settings(root).archive, "wrong type or unknown label");
+    }
+    LabelNames twice;
+    twice.before = "{events} before {events}";
+    check(Labels{war, 0}.text(twice) == "War before War", "repeated placeholder");
+    std::ofstream(toml) << "[shelf]\nsave_name = \"{slot} {month}-{day} {hour}.{minute}.{second}\"\n"
+                           "[shelf.label_names]\nwar = \"战争\"\nbefore = \"{events}前\"\n";
+    auto named = settings(root);
+    check(Labels{war | justify, war}.text(named.label_names) == "After-战争 战争-Goal前" &&
+              render_name(named, {}, "SS-a b-20260102-030405-0123abcd.hoi4", FILETIME{0, 30'000'000}).size() ==
+                  std::string("a b 01-02 03.04.05").size(),
+          "custom names");
     std::ofstream(toml) << "[shelf]\narchive = true\nkeep_manual = 1 # manual only\n";
     auto sample = Bytes(16384, 'x');
     std::string magic = "HOI4txt";
@@ -358,6 +382,12 @@ void tests(const fs::path &root) {
     run(replacement_root, replacement_root);
     check(catalog(rdir).size() == 1 && !fs::exists(slot->pending()), "external copy retired an archive");
     fs::rename(raw, temp);
+    slot->stage(temp);
+    auto rescued = replacement_root / "save games" / "rescued.hoi4";
+    fs::rename(temp, rescued);
+    run(replacement_root, replacement_root);
+    check(catalog(rdir).size() == 1 && !fs::exists(slot->pending()), "salvaged file retired an archive");
+    fs::rename(rescued, temp);
     slot->stage(temp);
     fs::rename(temp, raw);
     run(replacement_root, replacement_root);

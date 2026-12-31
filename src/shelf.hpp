@@ -262,8 +262,14 @@ struct Archive {
         return info;
     }
     void stage(const fs::path &temp) const {
+        // The displayed name can change before the worker runs. Record the destination.
         auto info = temporary_id(temp);
-        publish(pending(), info.data(), sizeof info);
+        auto stem = temp.stem().wstring();
+        check(stem.ends_with(L"_temp"), "not a temporary save");
+        auto dest = utf8(fs::path(stem.substr(0, stem.size() - 5) + L".hoi4"));
+        std::string bytes(reinterpret_cast<const char *>(info.data()), sizeof info);
+        bytes += dest;
+        publish(pending(), bytes.data(), DWORD(bytes.size()));
     }
     // Keep the .h4s path intact: a delta can still open it for dictionary blocks.
     void hide() {
@@ -295,10 +301,6 @@ struct Archive {
 };
 using Entry = std::shared_ptr<Archive>;
 using Catalog = std::map<std::string, Entry>;
-// Only change the name shown in PhysFS. Keep the stored recovery name stable.
-inline std::string display_name(const Entry &a) {
-    return a->tags.prefix() + a->h.name;
-}
 inline Catalog catalog(const fs::path &dir, bool *incomplete = nullptr) {
     Catalog c;
     for (auto &file : fs::directory_iterator(dir)) {
@@ -344,22 +346,19 @@ template <class Names> struct Choices : Names {
     bool any() const { return bits; }
     void add(typename Names::Choice choice) { bits |= 1u << choice; }
 };
-#define SHELF_OPTION(type, name, initial)
 #define SHELF_CHOICES(type, name, ...)                                                                 \
     struct type##Names {                                                                               \
         enum Choice { __VA_ARGS__ };                                                                   \
         static constexpr std::string_view names = #__VA_ARGS__;                                        \
     };                                                                                                 \
     using type = Choices<type##Names>;
-#include "settings.def"
-#undef SHELF_OPTION
-#undef SHELF_CHOICES
+#include "settings.inc"
 struct Settings {
 #define SHELF_OPTION(type, name, initial) type name = initial;
 #define SHELF_CHOICES(type, name, ...) type name;
-#include "settings.def"
-#undef SHELF_OPTION
-#undef SHELF_CHOICES
+#define SHELF_TEXT(name, initial) std::string name = initial;
+#include "settings.inc"
+    LabelNames label_names;
 };
 Settings settings(const fs::path &plugins);
 } // namespace shelf

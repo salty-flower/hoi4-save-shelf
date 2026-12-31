@@ -161,18 +161,21 @@ void replaced(const fs::path &saves, Catalog &entries, bool history) {
     for (auto &[id, a] : entries) {
         if (a->hidden || !fs::exists(a->pending()))
             continue;
-        auto title = display_name(a);
-        auto p = saves / fs::path(reinterpret_cast<const char8_t *>(title.c_str()));
-        if (!fs::exists(p) || fs::exists(saves / (p.stem().wstring() + L"_temp.hoi4"))) {
-            DeleteFileW(a->pending().c_str());
-            continue;
-        }
         try {
             Archive::Signature expected;
+            std::string name;
             {
                 std::ifstream pending(a->pending(), std::ios::binary);
                 read_exact(pending, expected.data(), sizeof expected);
-                check(pending.peek() == EOF, "invalid replacement marker");
+                name.assign(std::istreambuf_iterator<char>(pending), {});
+                if (name.empty()) // Written before names could be customized.
+                    name = a->tags.text().empty() ? a->h.name : a->tags.text() + " " + a->h.name;
+                check(safe_name(name), "invalid replacement marker");
+            }
+            auto p = saves / fs::path(reinterpret_cast<const char8_t *>(name.c_str()));
+            if (!fs::exists(p) || fs::exists(saves / (p.stem().wstring() + L"_temp.hoi4"))) {
+                DeleteFileW(a->pending().c_str());
+                continue;
             }
             Source replacement(p);
             if (a->identity(replacement.file.h) == expected) {

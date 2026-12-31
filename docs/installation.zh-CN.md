@@ -58,6 +58,8 @@
 | `mark_justification` | `true` | 标注首次检测到玩家正在制造战争目标的每日事件。需要开启历史并启用 Event Markers 模组。 |
 | `mark_fronts` | `true` | 比较相邻的两个文本历史档，识别玩家部队指派变化。需要开启历史。 |
 | `front_threshold` | `12` | 大规模调整的最低单位数。只计算前后都存在且指派改变的玩家部队，正整数。 |
+| `save_name` | `"{label} {name}"` | 历史版本在读档列表里的名字，写法见[自定义名字](#自定义名字)。重启游戏生效。 |
+| `label_names` | `[shelf.label_names]` | 标签文字表，可设 `"war"`、`"talks"`、`"peace"`、`"justify"`、`"fronts"`、`"before"`、`"after"`。须放在文件末尾。 |
 <!-- shelf-options -->
 
 例如已有 7 个自动存档，设置 `keep_manual = 1` 后，会保留这 7 个自动档和最新的 1 个手动档。
@@ -142,6 +144,38 @@ save_triggers = ["declare", "attacked", "war_started", "justify", "reorganize", 
 - 铁人模式和多人游戏中不会启用。两者均未实机测试。
 - 仅支持 HOI4 1.20.2.1 的 Windows 版。
   游戏更新后，日志会提示 `unsupported game build`，这两项功能保持关闭，其他功能不受影响。
+
+### 自定义名字
+
+`save_name` 决定历史版本在读档列表里的名字。想要简短的中文名字，可以这样写：
+
+```toml
+save_name = "{label} {slot} {month}-{day} {hour}.{minute}"
+
+[shelf.label_names]
+war = "战争"
+talks = "和谈"
+peace = "和平"
+justify = "正当化"
+fronts = "调兵"
+before = "{events}前"
+after = "{events}后"
+```
+
+开战前存的一份就会显示为 `战争前 shelf_auto 12-31 14.29`。
+
+| 占位符 | 含义 |
+| --- | --- |
+| `{label}` | 事件标签，没有事件时为空 |
+| `{name}` | 完整的内部名字，如 `SS-manual-20261231-062902-62bd5abb`，其中时间为 UTC |
+| `{slot}` | 原存档的名字 |
+| `{id}` | 短编号 |
+| `{year}` `{month}` `{day}` `{hour}` `{minute}` `{second}` | 游戏写出这份存档的本地时间 |
+
+- 只改变显示的名字，已有的历史版本也会跟着变。离线恢复始终使用内部名字。
+- 如果两份存档会重名，或已有同名的真实存档，插件会在后面加上短编号。
+- 名字里不能有 `/ \ : < > * ? "` 和竖线。格式无效时使用默认名字，并在 `plugins/shelf.log` 中说明。
+- `archive = true` 压缩的旧档保持原名。
 
 ### 事件标签
 

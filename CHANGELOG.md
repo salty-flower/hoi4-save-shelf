@@ -8,6 +8,7 @@ Opt in with `checkpoints = true` to save every `checkpoint_days` in-game days, i
 List events in `save_triggers` to save around wars, war goal justifications and large reorganizations.
 `reorganize_divisions` sets the size threshold.
 Both need history and the exact 1.20.2.1 game build, need no mod, and write only `shelf_auto.hoi4`.
+`save_name` and `label_names` customize how history saves appear in the load menu.
 Experimental stream capture is off by default and verifies all bytes against the published save.
 When migrating from INI, copying the supplied TOML resets automatic compression to off.
 
@@ -19,6 +20,7 @@ When migrating from INI, copying the supplied TOML resets automatic compression 
 在 `save_triggers` 中列出事件，可在开战、正当化战争目标和大规模调整部队时存档。
 规模门槛由 `reorganize_divisions` 设置。
 两者都需开启历史，仅支持 1.20.2.1，不需要模组，只写入 `shelf_auto.hoi4`。
+`save_name` 和 `label_names` 可自定义历史版本在读档列表里的名字和标签文字。
 实验性写入流捕获默认关闭，开启后仍会逐字节核对最终文件。
 从 INI 升级时，复制随包 TOML 会关闭自动归档，如需开启请重新设置 `archive = true`。
 

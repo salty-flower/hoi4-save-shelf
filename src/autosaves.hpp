@@ -317,7 +317,7 @@ class AutoSaves {
             if (checkpoint && !written)
                 base -= std::max<int64_t>(interval - 24, 0);
             say(!written                         ? "Save failed: shelf_auto"
-                : labels.before || labels.after ? "Event save " + labels.prefix()
+                : labels.before || labels.after ? "Event save " + labels.text()
                                                 : "Checkpoint saved");
             labels = {};
             requested = false;

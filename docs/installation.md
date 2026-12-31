@@ -64,6 +64,8 @@ Keep all options under `[shelf]`.
 | `mark_justification` | `true` | Label the first observed daily pulse of a player war goal justification. Requires history and Event Markers. |
 | `mark_fronts` | `true` | Compare player unit assignments between consecutive text history saves. Requires history. |
 | `front_threshold` | `12` | Minimum number of existing player units with changed assignments to label a front reorganization. Positive integer. |
+| `save_name` | `"{label} {name}"` | Name of a history save in the load menu. See [custom names](#custom-names). Requires a game restart. |
+| `label_names` | `[shelf.label_names]` | Table with the texts of `"war"`, `"talks"`, `"peace"`, `"justify"`, `"fronts"`, `"before"` and `"after"`. Keep it at the end of the file. |
 <!-- shelf-options -->
 
 With seven autosaves and `keep_manual = 1`, all seven and the latest manual save stay uncompressed.
@@ -149,6 +151,33 @@ Do not use the name `shelf_auto` for a manual save.
 * Ironman and multiplayer campaigns are left alone. Neither has been tested in game.
 * Works only with the exact Windows build of HOI4 1.20.2.1.
   After a game update the log reports `unsupported game build` and both features stay off. Everything else keeps working.
+
+### Custom names
+
+`save_name` sets how history saves appear in the load menu. For short names with labels in your language:
+
+```toml
+save_name = "{label} {slot} {month}-{day} {hour}.{minute}"
+
+[shelf.label_names]
+war = "WAR"
+before = "before {events}"
+```
+
+A save made before a war then reads `before WAR shelf_auto 12-31 14.29`.
+
+| Placeholder | Meaning |
+| --- | --- |
+| `{label}` | Event label, empty without an event |
+| `{name}` | Full stored name such as `SS-manual-20261231-062902-62bd5abb`, with the time in UTC |
+| `{slot}` | Name of the original save |
+| `{id}` | Short identifier |
+| `{year}` `{month}` `{day}` `{hour}` `{minute}` `{second}` | Local time when the game wrote the save |
+
+* Only the displayed name changes, for existing history saves too. Offline recovery always uses the stored name.
+* If two names would be equal, or a real save already has the name, the plugin adds the short identifier.
+* Names cannot contain `/ \ : < > * ? "` or a vertical bar. With an invalid format the plugin uses the default names and says so in `plugins/shelf.log`.
+* Compressed old saves from `archive = true` keep their original names.
 
 ### Event labels
 

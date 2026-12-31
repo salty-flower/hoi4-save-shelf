@@ -1,4 +1,4 @@
-#include "shelf.hpp"
+#include "titles.hpp"
 #include <toml++/toml.hpp>
 
 namespace shelf {
@@ -30,6 +30,18 @@ template <class Names> void assign(Choices<Names> &dest, const toml::node &value
         check(known, expected.c_str());
     }
 }
+void assign(std::string &dest, const toml::node &value) {
+    check(value.is_string(), "expected text");
+    dest = value.as_string()->get();
+}
+void assign(LabelNames &dest, const toml::node &value) {
+    check(value.is_table(), "expected a table of label names");
+    for (const auto &[key, text] : *value.as_table()) {
+#define SHELF_LABEL(name, initial) if (key == #name) { assign(dest.name, text); continue; }
+#include "settings.inc"
+        throw std::runtime_error("unknown label name: " + std::string(key.str()));
+    }
+}
 } // namespace
 
 Settings settings(const fs::path &plugins) {
@@ -50,10 +62,21 @@ Settings settings(const fs::path &plugins) {
         for (const auto &[key, value] : *section) {
 #define SHELF_OPTION(type, name, initial) if (key == #name) { assign(config.name, value); continue; }
 #define SHELF_CHOICES(type, name, ...) SHELF_OPTION(type, name, )
-#include "settings.def"
-#undef SHELF_OPTION
-#undef SHELF_CHOICES
+#define SHELF_TEXT(name, initial) SHELF_OPTION(std::string, name, initial)
+#include "settings.inc"
+            if (key == "label_names") {
+                assign(config.label_names, value);
+                continue;
+            }
             throw std::runtime_error("unknown [shelf] option: " + std::string(key.str()));
+        }
+        // A bad name format must not switch the other features off.
+        try {
+            check_names(config);
+        } catch (const std::exception &e) {
+            log(plugins, std::string("Invalid save_name or label_names, using the default names: ") + e.what());
+            config.save_name = Settings{}.save_name;
+            config.label_names = {};
         }
         return config;
     } catch (const std::exception &e) {
