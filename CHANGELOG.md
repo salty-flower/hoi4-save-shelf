@@ -1,4 +1,4 @@
-## v0.3.0 · Unreleased / 未发布
+## v0.3.0 · Preview / 预览版
 
 Group by campaign and format, refreshing snapshots when deltas save less than 25%.
 Opt in with `history = true` to keep compressed manual and automatic save versions.
@@ -12,6 +12,8 @@ Both need history and the exact 1.20.2.1 game build, need no mod, and write only
 Experimental stream capture is off by default and verifies all bytes against the published save.
 When migrating from INI, copying the supplied TOML resets automatic compression to off.
 
+**Back up your saves first.** Tested on HOI4 1.20.2.1 with Proton Experimental. Native Windows gameplay remains unverified.
+
 按战役和格式分组，差量收益不足 25% 时更新快照。
 设置 `history = true` 可另存手动档和自动档的压缩历史，可选事件标签标记附近存档。
 历史版本需手动删除才能回收空间。
@@ -23,6 +25,8 @@ When migrating from INI, copying the supplied TOML resets automatic compression 
 `save_name` 和 `label_names` 可自定义历史版本在读档列表里的名字和标签文字。
 实验性写入流捕获默认关闭，开启后仍会逐字节核对最终文件。
 从 INI 升级时，复制随包 TOML 会关闭自动归档，如需开启请重新设置 `archive = true`。
+
+**请先备份存档。** 已在 HOI4 1.20.2.1 和 Proton Experimental 下验证，原生 Windows 游戏仍待实测。
 
 ## v0.2.1 · Preview / 预览版
 
