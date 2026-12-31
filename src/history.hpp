@@ -260,7 +260,7 @@ struct History {
                         !strcmp(previous->h.game, saved->h.game))
                         previous->mark({flags, 0});
                     saved->mark({0, flags});
-                    log(dir, "Event " + display_name(saved));
+                    log(dir, "Event " + saved->tags.text() + " " + saved->h.name);
                 } catch (const std::exception &e) {
                     log(dir, std::string("Label failed: ") + e.what());
                 }

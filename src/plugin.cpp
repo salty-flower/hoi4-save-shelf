@@ -1,5 +1,6 @@
 #include "shelf.hpp"
 #include "history.hpp"
+#include "titles.hpp"
 #include <mutex>
 #include <shlobj.h>
 #ifndef SHELF_TEST
@@ -483,11 +484,9 @@ DWORD WINAPI start(void *module) {
             log(dir, "Ready. Automatic archiving disabled.");
             return 0;
         }
-        for (auto &[_, a] : entries) {
-            if (a->hidden)
-                continue;
+        for (auto &[id, title] : titles(entries, config, session.saves)) {
             try {
-                auto title = display_name(a);
+                auto &a = entries.at(id);
                 auto p = fs::path(reinterpret_cast<const char8_t *>(title.c_str()));
                 auto temp = dir.parent_path() / (p.stem().wstring() + L"_temp.hoi4");
                 if (fs::exists(temp))
@@ -501,6 +500,7 @@ DWORD WINAPI start(void *module) {
             if (!init() || !path())
                 return false;
             bool complete = true;
+            const auto names = titles(entries, config, session.saves);
             for (auto &[id, a] : entries) {
                 auto zip = mount_name(a);
                 if (a->hidden) {
@@ -508,7 +508,7 @@ DWORD WINAPI start(void *module) {
                         session.unmount(zip.c_str());
                     continue;
                 }
-                auto title = display_name(a);
+                auto &title = names.at(id);
                 if (point(zip.c_str())) {
                     if (session.shown[id] == title || !session.unmount)
                         continue;
@@ -516,6 +516,15 @@ DWORD WINAPI start(void *module) {
                         complete = false; // The game is reading it. Show the new label later.
                         continue;
                     }
+                }
+                // Another save can still be mounted under this title. Wait until it lets go.
+                if (std::any_of(session.shown.begin(), session.shown.end(), [&](auto &other) {
+                        return other.first != id && same_name(other.second, title) &&
+                               entries.contains(other.first) &&
+                               point(mount_name(entries.at(other.first)).c_str());
+                    })) {
+                    complete = false;
+                    continue;
                 }
                 try {
                     auto io = std::make_unique<Stream>(std::make_shared<View>(a, title));

@@ -27,3 +27,20 @@ mark_justification = true
 # Text saves only. 只支持文本存档，阈值为发生调整的单位数。
 mark_fronts = true
 front_threshold = 12
+# Names of history saves in the load menu. 历史版本在读档列表里的名字。
+# {label} {name} {slot} {id} {year} {month} {day} {hour} {minute} {second}
+# {name} is the full stored name, SS-<slot>-<UTC time>-<id>. {name} 是完整的内部名字，其余时间项是本地时间。
+# Short example 简短示例: "{label} {slot} {month}-{day} {hour}.{minute}"
+# No 不能使用: / \ : < > | * ? "
+save_name = "{label} {name}"
+
+# Texts for {label}. Must stay at the end of this file. {label} 的文字，须放在文件末尾。
+# Chinese example 中文示例: war = "战争", before = "{events}前"
+[shelf.label_names]
+war = "War"
+talks = "Talks"
+peace = "Peace"
+justify = "Goal"
+fronts = "Front"
+before = "Before-{events}"
+after = "After-{events}"
